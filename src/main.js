@@ -1,7 +1,8 @@
 // /src/main.js
 // Boot the app through the router (no eager Home mount) so login can render cleanly.
 
-import './core/firebase.js';                 // initializes Firebase once
+import './core/firebase.js'; // initializes Firebase once
+
 import { initAuthWatcher } from './utils/authWatcher.js';
 initAuthWatcher();
 
@@ -16,9 +17,10 @@ initThemeListeners();
 import { startRouter } from './router.js';
 startRouter();
 
-// Global sheet handlers (preserved)
-import { openCreateSheet, closeCreateSheet } from './components/sheet.js';
+// Global sheet handlers (preserved) — BUT do NOT hijack the create-orb here.
+// home.js owns the orb behavior (private vs circle).
+import { closeCreateSheet } from './components/sheet.js';
+
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.btn-create-orb')) openCreateSheet();
   if (e.target.closest('[data-sheet="close"]')) closeCreateSheet();
 });

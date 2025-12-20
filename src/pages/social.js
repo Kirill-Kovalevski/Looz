@@ -1,8 +1,6 @@
 // /src/pages/social.js
 // Social feed hooked to Firestore social.service.js
-// + logs likes/comments to localStorage (for profile history)
-// + supports focusing a post from the profile.
-// + supports viewing another user's feed when search sets social.viewUid/social.viewName.
+// Fix: returns cleanup (unsub + remove listeners) to prevent duplicate mounts/ghost UI.
 
 import '../styles/views/_social.scss';
 import {
@@ -30,20 +28,13 @@ const esc = (s) =>
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
-// we keep latest posts here so profile page can read them
 let _latestPosts = [];
 
-// and we keep the current user's app profile here (authoring profile)
 let _profile = {
   name: 'אורח',
   avatar: '',
 };
 
-/* -----------------------------------------------
-   View context – whose feed are we looking at?
-   "all"  => community feed (your original behaviour)
-   "user" => only posts of a specific user (from search)
------------------------------------------------ */
 let _viewMode = 'all';
 let _viewTargetUid = null;
 let _viewTargetName = '';
@@ -60,26 +51,22 @@ function initViewContext() {
   const lsAvatar  = localStorage.getItem(VIEW_USER_KEY_AVATAR) || '';
 
   if (lsUid && (!viewerUid || lsUid !== viewerUid)) {
-    _viewMode        = 'user';
-    _viewTargetUid   = lsUid;
-    _viewTargetName  = lsName;
+    _viewMode         = 'user';
+    _viewTargetUid    = lsUid;
+    _viewTargetName   = lsName;
     _viewTargetAvatar = lsAvatar;
   } else {
-    _viewMode        = 'all';
-    _viewTargetUid   = null;
-    _viewTargetName  = '';
+    _viewMode         = 'all';
+    _viewTargetUid    = null;
+    _viewTargetName   = '';
     _viewTargetAvatar = '';
   }
 
-  // clear one-shot navigation info so it doesn't leak to future visits
   localStorage.removeItem(VIEW_USER_KEY_UID);
   localStorage.removeItem(VIEW_USER_KEY_NAME);
   localStorage.removeItem(VIEW_USER_KEY_AVATAR);
 }
 
-/* -----------------------------------------------
-   Activity storage – so profile can show history
------------------------------------------------ */
 const SOCIAL_ACTIVITY_KEY = 'social.activity';
 
 function loadSocialActivity() {
@@ -89,9 +76,6 @@ function saveSocialActivity(obj) {
   localStorage.setItem(SOCIAL_ACTIVITY_KEY, JSON.stringify(obj));
 }
 
-/* -------------------------------------------------------------
-   1. get profile from localStorage (your original keys)
-------------------------------------------------------------- */
 function readProfileFromLS() {
   const first =
     localStorage.getItem('firstName') ||
@@ -107,7 +91,7 @@ function readProfileFromLS() {
   if (first || last) name = `${first} ${last}`.trim();
 
   const avatar =
-    localStorage.getItem('profile.avatar') || // your original
+    localStorage.getItem('profile.avatar') ||
     localStorage.getItem('profile.avatarUrl') ||
     localStorage.getItem('avatarUrl') ||
     localStorage.getItem('avatar') ||
@@ -117,10 +101,6 @@ function readProfileFromLS() {
   return { name, avatar };
 }
 
-/* -------------------------------------------------------------
-   2. try to fetch users/{uid} from Firestore to get avatarUrl
-   (this is YOUR profile, not the viewed user)
-------------------------------------------------------------- */
 async function readProfileFromFirestore() {
   const u = auth.currentUser;
   if (!u) return null;
@@ -132,11 +112,7 @@ async function readProfileFromFirestore() {
     const last = data.lastName || data.lname || '';
     const name =
       (first || last) ? `${first} ${last}`.trim() : data.name || u.displayName || u.email || 'אורח';
-    const avatar =
-      data.avatarUrl ||
-      data.photoUrl ||
-      data.photoURL ||
-      '';
+    const avatar = data.avatarUrl || data.photoUrl || data.photoURL || '';
     return { name, avatar };
   } catch (err) {
     console.warn('[social] failed to fetch profile doc', err);
@@ -144,7 +120,6 @@ async function readProfileFromFirestore() {
   }
 }
 
-/* ------------------------------------------------------------- */
 function fmtFullDate(d) {
   return new Intl.DateTimeFormat('he-IL', {
     weekday: 'long',
@@ -156,7 +131,6 @@ function fmtFullDate(d) {
   }).format(d);
 }
 
-/* ------------------------------------------------------------- */
 const ico = {
   cheer: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10l-2 5h-6L7 2Zm-3 3h3.2l-.8 2H5a3 3 0 0 0 3 3h.2a6.5 6.5 0 0 0 7.6 3.6A6.5 6.5 0 0 0 18 10h.1A3 3 0 0 0 21 7h-1.4a2 2 0 0 1-2 2h-1l-.8-2H20a4 4 0 0 0-4-4H8A4 4 0 0 0 4 5Z"/></svg>`,
   comment: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 4h18v12H7l-4 4V4Z"/></svg>`,
@@ -181,7 +155,6 @@ const ico = {
   `,
 };
 
-/* ------------------------------------------------------------- */
 function viewShell() {
   return `
     <section class="p-social" dir="rtl">
@@ -233,10 +206,10 @@ function viewShell() {
   `;
 }
 
-/* ------------------------------------------------------------- */
 function imagesHTML(arr = []) {
   return arr.map((src) => `<figure class="soc-media soc-media--wide"><img src="${src}" alt=""></figure>`).join('');
 }
+
 function commentsBlockHTML(p) {
   const list = (p.comments || [])
     .map((c) => {
@@ -261,6 +234,7 @@ function commentsBlockHTML(p) {
       </div>
     </div>`;
 }
+
 function cardHTML(p, profileAvatar = '') {
   const ts = p.createdAt?.seconds ? p.createdAt.seconds * 1000 : p.createdAt || Date.now();
   const when = fmtFullDate(new Date(ts));
@@ -289,7 +263,6 @@ function cardHTML(p, profileAvatar = '') {
     </article>`;
 }
 
-/* ------------------------------------------------------------- */
 function normalizeMine(list, profile) {
   const uid = auth.currentUser?.uid || null;
   const myName = profile.name;
@@ -302,14 +275,7 @@ function normalizeMine(list, profile) {
   });
 }
 
-function renderList(
-  root,
-  posts,
-  tab = 'feed',
-  profile = _profile,
-  viewMode = _viewMode,
-  targetUid = _viewTargetUid
-) {
+function renderList(root, posts, tab = 'feed', profile = _profile, viewMode = _viewMode, targetUid = _viewTargetUid) {
   const host = root.querySelector('.soc-list');
   if (!host) return;
 
@@ -319,12 +285,10 @@ function renderList(
     return tb - ta;
   });
 
-  // If we're in "view this user's feed" mode, filter by authorUid
   if (viewMode === 'user' && targetUid) {
     list = list.filter((p) => p.authorUid === targetUid);
   }
 
-  // "mine" tab still means "my posts"
   if (tab === 'mine') {
     const viewerUid = auth.currentUser?.uid || null;
     if (viewerUid) {
@@ -339,7 +303,6 @@ function renderList(
     : `<div class="soc-empty">עוד אין פרסומים. הקליקו על העיפרון כדי לפרסם!</div>`;
 }
 
-/* ------------------------------------------------------------- */
 function hydrateMini(root, profile) {
   const ava = root.querySelector('.soc-mini__ava');
   const nm = root.querySelector('.soc-mini__name');
@@ -347,196 +310,6 @@ function hydrateMini(root, profile) {
   if (nm) nm.textContent = profile.name || 'אורח';
 }
 
-/* ------------------------------------------------------------- */
-function wireFabAndMini(root, disabled = false) {
-  const fabWrap   = root.querySelector('.soc-fabwrap');
-  const fab       = root.querySelector('.soc-fab');
-  const mini      = root.querySelector('.soc-mini');
-  const closeBtn  = root.querySelector('[data-mini="close"]');
-  const publishBtn = root.querySelector('[data-mini="publish"]');
-  const title     = root.querySelector('.soc-mini__title');
-  const text      = root.querySelector('.soc-mini__text');
-  const file      = root.querySelector('.soc-mini__file');
-  const prevWrap  = root.querySelector('.soc-mini__preview');
-  const grid      = prevWrap ? prevWrap.querySelector('.soc-grid') : null;
-
-  if (disabled) {
-    if (fabWrap) fabWrap.style.display = 'none';
-    return;
-  }
-
-  if (!fab || !mini || !closeBtn || !publishBtn || !title || !text || !file || !prevWrap || !grid) {
-    return;
-  }
-
-  let images = [];
-
-  const openMini = () => {
-    mini.hidden = false;
-    mini.setAttribute('aria-hidden', 'false');
-    mini.classList.add('is-open');
-    text.focus({ preventScroll: true });
-  };
-  const closeMini = () => {
-    mini.classList.remove('is-open');
-    mini.hidden = true;
-    mini.setAttribute('aria-hidden', 'true');
-    title.value = '';
-    text.value = '';
-    images = [];
-    prevWrap.hidden = true;
-    grid.innerHTML = '';
-  };
-
-  fab.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (mini.hidden) openMini();
-    else closeMini();
-  });
-  closeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closeMini();
-  });
-  document.addEventListener('click', (e) => {
-    if (!mini.hidden && !mini.contains(e.target) && e.target !== fab) closeMini();
-  });
-
-  file.onchange = async (e) => {
-    const files = [...(e.target.files || [])].slice(0, LIMITS.IMAGES_MAX);
-    images = [];
-    grid.innerHTML = '';
-    for (const f of files) {
-      try {
-        const url = await uploadPostImage(f);
-        images.push(url);
-        const ph = document.createElement('div');
-        ph.className = 'soc-prev';
-        ph.innerHTML = `<img src="${url}" alt="">`;
-        grid.appendChild(ph);
-      } catch (err) {
-        console.warn('upload image failed', err);
-      }
-    }
-    prevWrap.hidden = images.length === 0;
-  };
-
-  publishBtn.addEventListener('click', async () => {
-    const t = title.value.trim();
-    let body = text.value.trim();
-    if (!t && !body && images.length === 0) return;
-    if (body.length > LIMITS.TEXT_MAX) body = body.slice(0, LIMITS.TEXT_MAX);
-
-    await createSocialPost({
-      title: t,
-      text: body,
-      images,
-      author: _profile.name,
-      avatar: _profile.avatar,
-      authorUid: auth.currentUser?.uid || null,   // pass owner uid
-    });
-
-    closeMini();
-  });
-}
-
-/* ------------------------------------------------------------- */
-function wireActions(root) {
-  root.addEventListener('click', async (e) => {
-    const card = e.target.closest('.soc-card');
-    const act = e.target.closest('[data-act]');
-    if (!card || !act) return;
-    const id = card.getAttribute('data-id');
-    const ownerUid = card.getAttribute('data-owner-uid') || '';
-    const action = act.getAttribute('data-act');
-
-    const cardTitle =
-      card.querySelector('.soc-titleline')?.textContent ||
-      card.querySelector('.soc-body')?.textContent ||
-      'ללא כותרת';
-
-    if (action === 'cheer') {
-      await toggleCheerOnPost(id);
-
-      // ---- local activity (for Profile LTR pill) ----
-      const state = loadSocialActivity();
-      const now = new Date();
-      const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-      const dateKey = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()}`;
-      const last = state.likes[0];
-      if (!last || last.postId !== id || last.time !== time) {
-        state.likes.unshift({ postId: id, title: cardTitle, time, dateKey });
-        state.likes = state.likes.slice(0, 40);
-        saveSocialActivity(state);
-      }
-
-      return;
-    }
-
-    if (action === 'comment') {
-      const box = card.querySelector('.soc-comm');
-      const hidden = box.hasAttribute('hidden');
-      if (hidden) {
-        box.hidden = false;
-        box.setAttribute('aria-hidden', 'false');
-        box.querySelector('.soc-comm__ta').focus({ preventScroll: true });
-      } else {
-        box.hidden = true;
-        box.setAttribute('aria-hidden', 'true');
-      }
-      return;
-    }
-
-    if (action === 'share') {
-      try {
-        // simple share: copy base social URL (you can upgrade this later)
-        const url = location.href.replace(/#.*$/, '#/social');
-        await navigator.clipboard.writeText(url);
-        act.classList.add('is-done');
-        setTimeout(() => act.classList.remove('is-done'), 800);
-      } catch {}
-      return;
-    }
-
-    if (action === 'send-comment') {
-      const ta = card.querySelector('.soc-comm__ta');
-      const txt = (ta.value || '').trim().slice(0, 250);
-      if (!txt) return;
-      await addCommentToPost(id, {
-        text: txt,
-        author: _profile.name,
-        avatar: _profile.avatar,
-      });
-      ta.value = '';
-
-      // ---- local activity
-      const state = loadSocialActivity();
-      const now = new Date();
-      const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-      const dateKey = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()}`;
-      state.comments.unshift({ postId: id, title: cardTitle, text: txt, time, dateKey });
-      state.comments = state.comments.slice(0, 40);
-      saveSocialActivity(state);
-
-      return;
-    }
-  });
-}
-
-/* ------------------------------------------------------------- */
-function wireTabs(root, postsRef) {
-  $$('.soc-tab', root).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      $$('.soc-tab', root).forEach((b) => {
-        const on = b === btn;
-        b.classList.toggle('is-on', on);
-        b.setAttribute('aria-selected', String(on));
-      });
-      renderList(root, postsRef.current, btn.dataset.tab, _profile, _viewMode, _viewTargetUid);
-    });
-  });
-}
-
-/* ------------------------------------------------------------- */
 export function mount(appOrRoot) {
   const viewRoot =
     (appOrRoot && appOrRoot.querySelector?.('#viewRoot')) ||
@@ -547,65 +320,236 @@ export function mount(appOrRoot) {
   document.body.setAttribute('data-view', 'social');
   viewRoot.innerHTML = viewShell();
 
-  // decide whose feed we're viewing (community vs specific user from search)
   initViewContext();
 
-  // set headline label
   const labelEl = viewRoot.querySelector('[data-role="soc-view-label"]');
   if (labelEl) {
     if (_viewMode === 'user' && (_viewTargetName || _viewTargetUid)) {
-      labelEl.textContent = _viewTargetName
-        ? `הפיד של ${_viewTargetName}`
-        : 'פיד משתמש';
+      labelEl.textContent = _viewTargetName ? `הפיד של ${_viewTargetName}` : 'פיד משתמש';
     } else {
       labelEl.textContent = 'פיד קהילתי';
     }
   }
 
-  // initial profile from LS / auth (this is YOUR profile, for posting / activity logs)
   const lsProf = readProfileFromLS();
   _profile = lsProf.avatar || lsProf.name !== 'אורח'
     ? lsProf
     : (auth.currentUser
         ? { name: auth.currentUser.displayName || auth.currentUser.email || 'אורח', avatar: auth.currentUser.photoURL || '' }
         : lsProf);
+
   hydrateMini(viewRoot, _profile);
 
-  // then try to override with Firestore profile (where your uploaded pic lives)
-  (async () => {
-    const fsProf = await readProfileFromFirestore();
-    if (fsProf && (fsProf.avatar || fsProf.name)) {
-      _profile = {
-        name: fsProf.name || _profile.name,
-        avatar: fsProf.avatar || _profile.avatar,
-      };
-      hydrateMini(viewRoot, _profile);
-      renderList(
-        viewRoot,
-        _latestPosts,
-        viewRoot.querySelector('.soc-tab.is-on')?.dataset.tab || 'feed',
-        _profile,
-        _viewMode,
-        _viewTargetUid
-      );
-    }
-  })();
+  // --- event wiring with cleanup ---
+  const cleanupFns = [];
 
+  // tabs
   const postsRef = { current: [] };
+  const onTabClick = (btn) => {
+    $$('.soc-tab', viewRoot).forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    renderList(viewRoot, postsRef.current, btn.dataset.tab, _profile, _viewMode, _viewTargetUid);
+  };
+  $$('.soc-tab', viewRoot).forEach((btn) => {
+    const handler = () => onTabClick(btn);
+    btn.addEventListener('click', handler);
+    cleanupFns.push(() => btn.removeEventListener('click', handler));
+  });
 
-  subscribeSocialPosts((list) => {
+  // fab + mini
+  const fabWrap   = viewRoot.querySelector('.soc-fabwrap');
+  const fab       = viewRoot.querySelector('.soc-fab');
+  const mini      = viewRoot.querySelector('.soc-mini');
+  const closeBtn  = viewRoot.querySelector('[data-mini="close"]');
+  const publishBtn = viewRoot.querySelector('[data-mini="publish"]');
+  const title     = viewRoot.querySelector('.soc-mini__title');
+  const text      = viewRoot.querySelector('.soc-mini__text');
+  const file      = viewRoot.querySelector('.soc-mini__file');
+  const prevWrap  = viewRoot.querySelector('.soc-mini__preview');
+  const grid      = prevWrap ? prevWrap.querySelector('.soc-grid') : null;
+
+  const viewerUid = auth.currentUser?.uid || null;
+  const disableComposer = _viewMode === 'user' && _viewTargetUid && _viewTargetUid !== viewerUid;
+  if (disableComposer && fabWrap) fabWrap.style.display = 'none';
+
+  let images = [];
+  const openMini = () => {
+    if (!mini) return;
+    mini.hidden = false;
+    mini.setAttribute('aria-hidden', 'false');
+    mini.classList.add('is-open');
+    text?.focus?.({ preventScroll: true });
+  };
+  const closeMini = () => {
+    if (!mini) return;
+    mini.classList.remove('is-open');
+    mini.hidden = true;
+    mini.setAttribute('aria-hidden', 'true');
+    if (title) title.value = '';
+    if (text) text.value = '';
+    images = [];
+    if (prevWrap) prevWrap.hidden = true;
+    if (grid) grid.innerHTML = '';
+    if (file) file.value = '';
+  };
+
+  if (!disableComposer && fab && mini && closeBtn && publishBtn && title && text && file && prevWrap && grid) {
+    const onFab = (e) => {
+      e.stopPropagation();
+      if (mini.hidden) openMini();
+      else closeMini();
+    };
+    const onClose = (e) => {
+      e.stopPropagation();
+      closeMini();
+    };
+    const onDocClick = (e) => {
+      if (!mini.hidden && !mini.contains(e.target) && e.target !== fab) closeMini();
+    };
+
+    fab.addEventListener('click', onFab);
+    closeBtn.addEventListener('click', onClose);
+    document.addEventListener('click', onDocClick);
+
+    cleanupFns.push(() => fab.removeEventListener('click', onFab));
+    cleanupFns.push(() => closeBtn.removeEventListener('click', onClose));
+    cleanupFns.push(() => document.removeEventListener('click', onDocClick));
+
+    const onFile = async (e) => {
+      const files = [...(e.target.files || [])].slice(0, LIMITS.IMAGES_MAX);
+      images = [];
+      grid.innerHTML = '';
+      for (const f of files) {
+        try {
+          const url = await uploadPostImage(f);
+          images.push(url);
+          const ph = document.createElement('div');
+          ph.className = 'soc-prev';
+          ph.innerHTML = `<img src="${url}" alt="">`;
+          grid.appendChild(ph);
+        } catch (err) {
+          console.warn('upload image failed', err);
+        }
+      }
+      prevWrap.hidden = images.length === 0;
+    };
+    file.addEventListener('change', onFile);
+    cleanupFns.push(() => file.removeEventListener('change', onFile));
+
+    const onPublish = async () => {
+      const t = title.value.trim();
+      let body = text.value.trim();
+      if (!t && !body && images.length === 0) return;
+      if (body.length > LIMITS.TEXT_MAX) body = body.slice(0, LIMITS.TEXT_MAX);
+
+      await createSocialPost({
+        title: t,
+        text: body,
+        images,
+        author: _profile.name,
+        avatar: _profile.avatar,
+        authorUid: auth.currentUser?.uid || null,
+      });
+
+      closeMini();
+    };
+    publishBtn.addEventListener('click', onPublish);
+    cleanupFns.push(() => publishBtn.removeEventListener('click', onPublish));
+  }
+
+  // card actions (delegated)
+  const onActions = async (e) => {
+    const card = e.target.closest('.soc-card');
+    const act = e.target.closest('[data-act]');
+    if (!card || !act) return;
+
+    const id = card.getAttribute('data-id');
+    const action = act.getAttribute('data-act');
+
+    const cardTitle =
+      card.querySelector('.soc-titleline')?.textContent ||
+      card.querySelector('.soc-body')?.textContent ||
+      'ללא כותרת';
+
+    if (action === 'cheer') {
+      await toggleCheerOnPost(id);
+
+      const state = loadSocialActivity();
+      const now = new Date();
+      const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      const dateKey = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()}`;
+      const last = state.likes[0];
+      if (!last || last.postId !== id || last.time !== time) {
+        state.likes.unshift({ postId: id, title: cardTitle, time, dateKey });
+        state.likes = state.likes.slice(0, 40);
+        saveSocialActivity(state);
+      }
+      return;
+    }
+
+    if (action === 'comment') {
+      const box = card.querySelector('.soc-comm');
+      const hidden = box.hasAttribute('hidden');
+      if (hidden) {
+        box.hidden = false;
+        box.setAttribute('aria-hidden', 'false');
+        box.querySelector('.soc-comm__ta')?.focus?.({ preventScroll: true });
+      } else {
+        box.hidden = true;
+        box.setAttribute('aria-hidden', 'true');
+      }
+      return;
+    }
+
+    if (action === 'share') {
+      try {
+        const url = location.href.replace(/#.*$/, '#/social');
+        await navigator.clipboard.writeText(url);
+        act.classList.add('is-done');
+        setTimeout(() => act.classList.remove('is-done'), 800);
+      } catch {}
+      return;
+    }
+
+    if (action === 'send-comment') {
+      const ta = card.querySelector('.soc-comm__ta');
+      const txt = (ta?.value || '').trim().slice(0, 250);
+      if (!txt) return;
+
+      await addCommentToPost(id, {
+        text: txt,
+        author: _profile.name,
+        avatar: _profile.avatar,
+      });
+      if (ta) ta.value = '';
+
+      const state = loadSocialActivity();
+      const now = new Date();
+      const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      const dateKey = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()}`;
+      state.comments.unshift({ postId: id, title: cardTitle, text: txt, time, dateKey });
+      state.comments = state.comments.slice(0, 40);
+      saveSocialActivity(state);
+      return;
+    }
+  };
+
+  viewRoot.addEventListener('click', onActions);
+  cleanupFns.push(() => viewRoot.removeEventListener('click', onActions));
+
+  // subscribe posts (must be un-subscribed on unmount)
+  const onPosts = (list) => {
     _latestPosts = Array.isArray(list) ? list : [];
     postsRef.current = _latestPosts;
 
-    // keep old behaviour for profile page that read localStorage
-    try {
-      localStorage.setItem('social.posts', JSON.stringify(_latestPosts));
-    } catch {}
+    try { localStorage.setItem('social.posts', JSON.stringify(_latestPosts)); } catch {}
 
     const tab = viewRoot.querySelector('.soc-tab.is-on')?.dataset.tab || 'feed';
     renderList(viewRoot, postsRef.current, tab, _profile, _viewMode, _viewTargetUid);
 
-    // if profile asked to focus a specific post
     const focusId = localStorage.getItem('social.focusPostId');
     if (focusId) {
       const card = viewRoot.querySelector(`.soc-card[data-id="${focusId}"]`);
@@ -616,22 +560,35 @@ export function mount(appOrRoot) {
       }
       localStorage.removeItem('social.focusPostId');
     }
-  });
+  };
 
-  wireTabs(viewRoot, postsRef);
+  const maybeUnsub = subscribeSocialPosts(onPosts);
+  if (typeof maybeUnsub === 'function') cleanupFns.push(() => maybeUnsub());
 
-  const viewerUid = auth.currentUser?.uid || null;
-  const disableComposer =
-    _viewMode === 'user' && _viewTargetUid && _viewTargetUid !== viewerUid;
+  // load Firestore profile async (abort-safe)
+  let alive = true;
+  (async () => {
+    const fsProf = await readProfileFromFirestore();
+    if (!alive) return;
+    if (fsProf && (fsProf.avatar || fsProf.name)) {
+      _profile = { name: fsProf.name || _profile.name, avatar: fsProf.avatar || _profile.avatar };
+      hydrateMini(viewRoot, _profile);
+      const tab = viewRoot.querySelector('.soc-tab.is-on')?.dataset.tab || 'feed';
+      renderList(viewRoot, _latestPosts, tab, _profile, _viewMode, _viewTargetUid);
+    }
+  })();
 
-  wireFabAndMini(viewRoot, disableComposer);
-  wireActions(viewRoot);
+  // return cleanup for router
+  return () => {
+    alive = false;
+    cleanupFns.splice(0).forEach((fn) => {
+      try { fn(); } catch (e) { console.warn('[social] cleanup failed', e); }
+    });
+  };
 }
 
-/* exported for the profile page */
 export function getSocialActivity() {
   const activity = loadSocialActivity();
-  // keep posts too, for compatibility
   return {
     likes: activity.likes || [],
     comments: activity.comments || [],

@@ -1,5 +1,5 @@
 // /src/pages/week.js
-// Week view — last row always fully visible with a small “lego” gap at the bottom
+// Week view — hardened lifecycle + restores shell padding on unmount
 
 import {
   EVENTS_CHANGED,
@@ -8,6 +8,7 @@ import {
   completeEvent,
   trashEvent
 } from '../utils/events.js';
+
 import {
   fxConfetti,
   fxInkDelete,
@@ -17,8 +18,23 @@ import {
 const HEB_DAYS = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
 const pad2 = n => String(n).padStart(2, '0');
 
-// how much breathing we want under the last row (same idea as month-view bottom pad)
-const WEEK_BOTTOM_GAP_PX = 32; // you can make this 36 if you want a bit more
+// how much breathing we want under the last row
+const WEEK_BOTTOM_GAP_PX = 32;
+
+const escapeHTML = s =>
+  String(s || '').replace(/[&<>"']/g, m => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[m]));
+
+function parseDateKey(dk) {
+  const [y, m, d] = String(dk || '').split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
 
 function startOfWeekSun(d) {
   const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -43,19 +59,10 @@ function ensureHost(root) {
   return host;
 }
 
-const escapeHTML = s =>
-  String(s || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-  }[m]));
-
 // one task card inside the expanded day
 const cardHTML = (t) => `
-  <article class="p-datask${t.done ? ' is-done' : ''}" data-task data-id="${t.id}">
-    <div class="p-time" dir="ltr">${t.time || '—'}</div>
+  <article class="p-datask${t.done ? ' is-done' : ''}" data-task data-id="${escapeHTML(t.id)}">
+    <div class="p-time" dir="ltr">${escapeHTML(t.time || '—')}</div>
     <div class="p-body">
       <div class="p-title">${escapeHTML(t.title || 'ללא כותרת')}</div>
     </div>
@@ -71,21 +78,35 @@ const state = {
   cleanup: null
 };
 
-// make sure the shell has bottom padding so the last week row is never cut
+let _prevShellPaddingBottom = null;
+let _prevWrapMarginBottom = null;
+
 function applyWeekBottomBreathing() {
   const shell = document.querySelector('.o-phone');
   if (shell) {
-    // keep your existing padding, just ensure we have at least this much
+    if (_prevShellPaddingBottom == null) _prevShellPaddingBottom = shell.style.paddingBottom || '';
     const wanted = `calc(${WEEK_BOTTOM_GAP_PX}px + env(safe-area-inset-bottom, 0px))`;
-    // inline style wins over accidental CSS
     shell.style.paddingBottom = wanted;
   }
 
   const wrap = document.querySelector('.p-weekwrap');
   if (wrap) {
-    // small internal margin too, so shadows don't get clipped
+    if (_prevWrapMarginBottom == null) _prevWrapMarginBottom = wrap.style.marginBottom || '';
     wrap.style.marginBottom = `${WEEK_BOTTOM_GAP_PX}px`;
   }
+}
+
+function restoreWeekBottomBreathing() {
+  const shell = document.querySelector('.o-phone');
+  if (shell && _prevShellPaddingBottom != null) {
+    shell.style.paddingBottom = _prevShellPaddingBottom;
+  }
+  const wrap = document.querySelector('.p-weekwrap');
+  if (wrap && _prevWrapMarginBottom != null) {
+    wrap.style.marginBottom = _prevWrapMarginBottom;
+  }
+  _prevShellPaddingBottom = null;
+  _prevWrapMarginBottom = null;
 }
 
 function renderDetailInto(row) {
@@ -102,7 +123,7 @@ function renderDetailInto(row) {
     : `<article class="p-empty">אין משימות ליום זה.</article>`;
 
   const detail = row.querySelector('.w-detail');
-  detail.style.maxHeight = slot.scrollHeight + 12 + 'px';
+  detail.style.maxHeight = (detail.scrollHeight + 12) + 'px';
 }
 
 function hookRow(host) {
@@ -127,12 +148,27 @@ function hookRow(host) {
       detail.style.maxHeight = '0px';
     };
 
-    head.addEventListener('click', () => {
-      // if already open — go to day view, like you had
+    const toggleOrGoDay = () => {
       if (row.classList.contains('is-open')) {
-        document.dispatchEvent(new CustomEvent('go-day', { detail: k }));
+        try { localStorage.setItem('selectedDate', k); } catch {}
+        location.hash = '#/day';
       } else {
         openRow();
+      }
+    };
+
+    head.addEventListener('click', toggleOrGoDay);
+
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleOrGoDay();
+      }
+      if (e.key === 'Escape') {
+        if (row.classList.contains('is-open')) {
+          e.preventDefault();
+          closeRow();
+        }
       }
     });
 
@@ -165,6 +201,25 @@ function hookRow(host) {
   });
 }
 
+/* ---------- shell view-switch highlight ---------- */
+function markShellActive(viewKey) {
+  const btns = {
+    day: document.querySelector('[data-viewbtn="day"]'),
+    week: document.querySelector('[data-viewbtn="week"]'),
+    month: document.querySelector('[data-viewbtn="month"]'),
+  };
+
+  Object.entries(btns).forEach(([k, el]) => {
+    if (!el) return;
+    const on = k === viewKey;
+    el.classList.toggle('looz-view-active', on);
+    el.classList.toggle('is-active', on);
+    el.setAttribute('aria-pressed', String(on));
+    if (on) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  });
+}
+
 function render(host) {
   const days = buildWeek(state.cursor);
 
@@ -176,9 +231,9 @@ function render(host) {
           const cnt     = getEventsByDate(k).length;
           const isToday = keyOf(new Date()) === k;
           return `
-            <li class="w-dayrow${isToday ? ' w-dayrow--today' : ''}" data-date="${k}">
+            <li class="w-dayrow${isToday ? ' w-dayrow--today' : ''}" data-date="${escapeHTML(k)}">
               <header class="w-rowhead" role="button" tabindex="0" aria-expanded="false">
-                <span class="w-left">${HEB_DAYS[idx]}</span>
+                <span class="w-left">${escapeHTML(HEB_DAYS[idx])}</span>
                 <span class="w-count">${cnt}</span>
                 <span class="w-right" dir="ltr">${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}</span>
               </header>
@@ -188,7 +243,6 @@ function render(host) {
             </li>
           `;
         }).join('')}
-        <!-- spacer so the last real row never touches the bottom of the screen -->
         <li class="w-tailrow" aria-hidden="true" style="height:${WEEK_BOTTOM_GAP_PX}px;"></li>
       </ul>
     </section>
@@ -196,16 +250,16 @@ function render(host) {
 
   hookRow(host);
   applyWeekBottomBreathing();
+  markShellActive('week');
 }
 
 export function mount(root) {
   document.body.setAttribute('data-view', 'week');
   const host = ensureHost(root);
 
-  // restore selected date as starting cursor, if present
   try {
     const sel = localStorage.getItem('selectedDate');
-    if (sel) state.cursor = new Date(sel);
+    if (sel) state.cursor = parseDateKey(sel);
   } catch {}
 
   render(host);
@@ -221,20 +275,27 @@ export function mount(root) {
     if (dir === 'today') {
       state.cursor = new Date();
     }
-    render(host); // re-render and re-apply breathing
-  };
-
-  const onEvents = () => {
     render(host);
   };
 
-  state.cleanup?.();
+  const onEvents = () => render(host);
+
+  unmount();
   document.addEventListener('period-nav', onPeriod);
   document.addEventListener(EVENTS_CHANGED, onEvents);
+
   state.cleanup = () => {
     document.removeEventListener('period-nav', onPeriod);
     document.removeEventListener(EVENTS_CHANGED, onEvents);
+    restoreWeekBottomBreathing();
   };
+
+  return state.cleanup;
 }
 
-export default { mount };
+export function unmount() {
+  try { state.cleanup?.(); } catch {}
+  state.cleanup = null;
+}
+
+export default { mount, unmount };

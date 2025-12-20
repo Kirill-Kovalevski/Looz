@@ -134,7 +134,7 @@ body[data-view="week"] {
   }
 }
 /* somewhere in _week.scss */
-.w-card {
+body:not(.is-circle-section)[data-view="week"] .w-card {
   background: var(--week-card-bg, #f9fafb);
   border: 1px solid var(--week-card-border, #e5e7eb);
 }

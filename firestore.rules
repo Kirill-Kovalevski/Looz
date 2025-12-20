@@ -2,14 +2,165 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // each user can read/write their own profile doc
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    function signedIn() {
+      return request.auth != null && request.auth.uid != null;
     }
 
-    // and any subcollections under their user (like /users/{uid}/events/...)
+    function membershipId(uid, categoryId) {
+      return uid + "_" + categoryId;
+    }
+
+    function isCategoryOwner(categoryId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/categories/$(categoryId))
+        && get(/databases/$(database)/documents/categories/$(categoryId)).data.ownerId == request.auth.uid;
+    }
+
+    function isMember(categoryId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/userCategories/$(membershipId(request.auth.uid, categoryId)));
+    }
+
+    function canReadMembers(categoryId) {
+      // Owner can read full members list; members can read their own membership doc only.
+      return isCategoryOwner(categoryId);
+    }
+
+    // ─────────────────────────────────────────────
+    // Users (PRIVATE)
+    // ─────────────────────────────────────────────
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
     match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // ─────────────────────────────────────────────
+    // OPTIONAL BUT RECOMMENDED (see section C)
+    // Public profiles for search / invites
+    // ─────────────────────────────────────────────
+    match /publicProfiles/{userId} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // ─────────────────────────────────────────────
+    // Categories
+    // ─────────────────────────────────────────────
+    match /categories/{categoryId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.nameLower is string;
+
+      // Owner can fully update. Members can only bump membersCount (+/- 1) + updatedAt.
+      allow update: if signedIn() && (
+        isCategoryOwner(categoryId)
+        ||
+        (
+          isMember(categoryId)
+          && request.resource.data.diff(resource.data).changedKeys().hasOnly(['membersCount', 'updatedAt'])
+          && (
+            request.resource.data.membersCount == resource.data.membersCount + 1
+            || request.resource.data.membersCount == resource.data.membersCount - 1
+            || request.resource.data.membersCount == resource.data.membersCount
+          )
+        )
+      );
+
+      allow delete: if isCategoryOwner(categoryId);
+
+      // Circle chat messages subcollection
+      match /messages/{msgId} {
+        allow read: if isMember(categoryId) || isCategoryOwner(categoryId);
+
+        allow create: if signedIn()
+          && (isMember(categoryId) || isCategoryOwner(categoryId))
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string;
+
+        // optional: allow sender delete their own message, and owner delete any
+        allow delete: if signedIn() && (
+          isCategoryOwner(categoryId)
+          || resource.data.senderUid == request.auth.uid
+        );
+
+        allow update: if false;
+      }
+    }
+
+    // ─────────────────────────────────────────────
+    // Memberships: userCategories
+    // doc id MUST be `${uid}_${categoryId}`
+    // ─────────────────────────────────────────────
+    match /userCategories/{membershipDocId} {
+      allow read: if signedIn() && (
+        resource.data.uid == request.auth.uid
+        || canReadMembers(resource.data.categoryId)
+      );
+
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.categoryId is string
+        && request.resource.data.role in ['owner', 'member']
+        // prevent “I create an owner membership for someone else”
+        && (
+          request.resource.data.role == 'member'
+          || (request.resource.data.role == 'owner'
+              && exists(/databases/$(database)/documents/categories/$(request.resource.data.categoryId))
+              && get(/databases/$(database)/documents/categories/$(request.resource.data.categoryId)).data.ownerId == request.auth.uid)
+        );
+
+      // no updates to memberships from client (keeps it clean)
+      allow update: if false;
+
+      // owner membership cannot be deleted via client
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && resource.data.role != 'owner';
+    }
+
+    // ─────────────────────────────────────────────
+    // Global tags
+    // ─────────────────────────────────────────────
+    match /categoryTags/{tagId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    // ─────────────────────────────────────────────
+    // Circle tasks (top-level collection)
+    // ─────────────────────────────────────────────
+    match /circleTasks/{taskId} {
+      function catId() { return resource.data.categoryId; }
+      function catIdNew() { return request.resource.data.categoryId; }
+
+      allow read: if signedIn() && (isMember(catId()) || isCategoryOwner(catId()));
+
+      allow create: if signedIn()
+        && (isMember(catIdNew()) || isCategoryOwner(catIdNew()))
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.categoryId is string
+        && request.resource.data.dateKey is string
+        && request.resource.data.title is string;
+
+      // Allow any member to toggle completed only (keeps your UI behavior)
+      allow update: if signedIn()
+        && (isMember(catId()) || isCategoryOwner(catId()))
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          'completed', 'completedAt', 'updatedAt'
+        ]);
+
+      // Delete: creator OR circle owner OR member if allowMemberDelete=true
+      allow delete: if signedIn() && (
+        resource.data.ownerUid == request.auth.uid
+        || isCategoryOwner(catId())
+        || (resource.data.allowMemberDelete == true && isMember(catId()))
+      );
     }
   }
 }

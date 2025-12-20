@@ -1,12 +1,11 @@
 /* ────────────────────────────────────────────────────────────────
    LooZ – main SCSS entry
-   Wires partials together with Sass @use.
    Order: core → base → utilities → components → views → dark overrides
    ──────────────────────────────────────────────────────────────── */
 
 /* 1) Core design tokens & mixins */
-@use './core/tokens'  as tokens;
-@use './core/mixins'  as mx;
+@use './core/tokens' as tokens;
+@use './core/mixins' as mx;
 
 /* 2) Base layer (normalize/reset, element defaults) */
 @use './base/reset';
@@ -19,10 +18,9 @@
 @use './components/pills';
 @use './components/cta';
 @use './components/logo';
-@use './components/header' as appHeader;  /* avoid namespace collision */
+@use './components/header' as appHeader; /* avoid namespace collision */
 @use './components/search';
-/* legacy sheet is not used anymore */
-// @use './components/sheet';
+@use './components/circleCreate';
 @use './components/create';
 @use './components/category';
 
@@ -34,15 +32,17 @@
 @use './views/week';
 @use './views/month';
 @use './views/settings';
-@use './views/profile'; /* ← NEW: profile page styles */
+@use './views/profile';
 @use './views/categories';
 @use './views/social';
 
+/* IMPORTANT: shared circle rules must load BEFORE circle-day/week/month */
+@use './views/circle-shared';
+@use './views/circle-day';
+@use './views/circle-week';
+@use './views/circle-month';
 
 @use './scss/effects';
+
 /* 6) Dark-mode overrides (keep LAST so it wins the cascade) */
 @use './base/dark';
-
-/* Done.
-   - Import THIS file once in src/main.js:  import './styles/main.scss'
-*/

@@ -2,16 +2,11 @@
 // Central place for user profile storage in Firestore.
 //
 // - Ensures we always save firstName, lastName, displayName, email
-// - Generates searchTokens so userSearch can find people
+// - Generates nameLower + searchTokens so user search can find people
 // - Works for email/password + Google/Apple/Facebook providers
 
 import { db, auth } from '../core/firebase.js';
-import {
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 /**
  * Fields we allow to be saved on /users/{uid}.
@@ -45,6 +40,7 @@ const ALLOWED = new Set([
 
   // search helpers
   'searchTokens',
+  'nameLower', // ✅ IMPORTANT for prefix search (orderBy('nameLower'))
 ]);
 
 function pickAllowed(data) {
@@ -107,14 +103,34 @@ function deriveNameFields(partial = {}, runtimeUser = null) {
 }
 
 /**
+ * Build nameLower for prefix queries (Hebrew + English friendly).
+ * Your categories.service.js user search expects this field.
+ */
+function buildNameLower({ firstName = '', lastName = '', displayName = '', email = '' } = {}) {
+  const parts = [
+    String(displayName || '').trim(),
+    String(firstName || '').trim(),
+    String(lastName || '').trim(),
+  ].filter(Boolean);
+
+  // If still nothing, fall back to email local-part
+  if (!parts.length && email) {
+    parts.push(String(email).split('@')[0]);
+  }
+
+  const joined = parts.join(' ').trim();
+  return joined ? joined.toLocaleLowerCase('he-IL') : '';
+}
+
+/**
  * Build searchTokens based on name + email + handle.
- * These are lower-cased strings used by userSearch.service.js.
+ * These are lower-cased strings used by token-based searches.
  */
 function buildSearchTokens(opts = {}) {
   const set = new Set();
   const add = (str) => {
     if (!str) return;
-    const s = String(str).toLowerCase();
+    const s = String(str).toLocaleLowerCase('he-IL').trim();
     if (!s) return;
     set.add(s);
     s.split(/\s+/).forEach((p) => {
@@ -128,7 +144,7 @@ function buildSearchTokens(opts = {}) {
   add(opts.handle);
 
   if (opts.email) {
-    const email = String(opts.email).toLowerCase();
+    const email = String(opts.email).toLocaleLowerCase('he-IL');
     const local = email.split('@')[0];
     add(local);
     set.add(email);
@@ -145,13 +161,18 @@ function buildSearchTokens(opts = {}) {
 /**
  * saveUserProfile(uid, data)
  * Called from profile/settings screens.
- * Ensures we keep name fields + searchTokens in sync.
+ * Ensures we keep name fields + nameLower + searchTokens in sync.
  */
 export async function saveUserProfile(uid, data) {
   if (!uid) throw new Error('Missing uid');
 
   const runtime = auth.currentUser || null;
-  const safe = pickAllowed(data);
+
+  // IMPORTANT: you referenced data['profile.handle'] below,
+  // so we must keep the original "data" around.
+  const original = data || {};
+
+  const safe = pickAllowed(original);
   const email = (safe.email || runtime?.email || '').trim();
 
   // Extract handle from either nested profile or flattened profile.handle
@@ -159,8 +180,8 @@ export async function saveUserProfile(uid, data) {
   if (safe.profile && typeof safe.profile === 'object') {
     handle = safe.profile.handle || '';
   }
-  if (!handle && typeof data['profile.handle'] === 'string') {
-    handle = data['profile.handle'];
+  if (!handle && typeof original['profile.handle'] === 'string') {
+    handle = original['profile.handle'];
     // if we only got a flattened handle, make sure profile map exists
     safe.profile = safe.profile || {};
     safe.profile.handle = handle;
@@ -174,7 +195,7 @@ export async function saveUserProfile(uid, data) {
       displayName: safe.displayName,
       email,
     },
-    runtime
+    runtime,
   );
 
   safe.firstName = nameParts.firstName;
@@ -182,7 +203,15 @@ export async function saveUserProfile(uid, data) {
   safe.displayName = nameParts.displayName;
   safe.email = email;
 
-  // Search tokens
+  // ✅ Prefix-search field (required by searchUsersByNamePrefix)
+  safe.nameLower = buildNameLower({
+    firstName: safe.firstName,
+    lastName: safe.lastName,
+    displayName: safe.displayName,
+    email: safe.email,
+  });
+
+  // Search tokens (token-based)
   const tokens = buildSearchTokens({
     firstName: safe.firstName,
     lastName: safe.lastName,
@@ -237,7 +266,7 @@ export async function createUserProfileIfMissing(uid, email = '') {
       displayName: runtime?.displayName || '',
       email: finalEmail,
     },
-    runtime
+    runtime,
   );
 
   // Simple default handle: part before @
@@ -256,12 +285,24 @@ export async function createUserProfileIfMissing(uid, email = '') {
     firstName: nameParts.firstName,
     lastName: nameParts.lastName,
     displayName: nameParts.displayName,
+
+    // ✅ Prefix-search field
+    nameLower: buildNameLower({
+      firstName: nameParts.firstName,
+      lastName: nameParts.lastName,
+      displayName: nameParts.displayName,
+      email: finalEmail,
+    }),
+
     profile: handleCandidate ? { handle: handleCandidate } : {},
+
     avatarUrl: runtime?.photoURL || '',
     coverUrl: '',
     theme: 'light',
     defaultView: 'month',
+
     searchTokens,
+
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };

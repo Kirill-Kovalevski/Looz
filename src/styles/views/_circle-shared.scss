@@ -1,0 +1,307 @@
+/* /src/styles/views/_circle-shared.scss
+   Single canonical shared chrome for circle day/week/month:
+   - identical header across day/week/month
+   - title centered (TEXT ONLY, no pill) + gradient sweep plays exactly 3 times
+   - optional opposite-side header action button (Info/Members + Invite + Share hub)
+   - task-card alignment (time right, title middle, actions far left)
+   - description open/close animation (.is-open)
+   - tiny professional creator badge bottom-right (RTL)
+*/
+
+:root{
+  /* ── Palette (as requested) ───────────────────────── */
+  --c-teal:  #087E8B;
+  --c-coral: #FF5A5F;
+  --c-ink:   #3C3C3C;
+  --c-paper: #F5F5F5;
+
+  --circle-head-minh: 44px;
+
+  /* subtle chrome */
+  --circle-card-shadow: 0 10px 22px rgba(0,0,0,0.08);
+
+  /* layout rails (tune here only) */
+  --circle-col-time: 56px;
+  --circle-col-actions: 72px;
+
+  /* keep header geometry stable across views */
+  --circle-title-minh: 34px;
+
+  /* creator badge */
+  --creator-bd: rgba(60,60,60,0.14);
+  --creator-bg: rgba(245,245,245,0.78);
+  --creator-fg: rgba(60,60,60,0.92);
+}
+
+body.is-circle-section{
+
+  /* Canonical wrapper: all circle views must include .circle-view */
+  .circle-view{
+    max-width: 420px;
+    margin: 0 auto;
+    padding: 6px 18px 90px;
+    box-sizing: border-box;
+    direction: rtl;
+    font-family: 'Rubik', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+    /* helps prevent incidental repaint/jank during rerenders */
+    contain: layout paint;
+  }
+
+  /* ───────── Header: identical everywhere ───────── */
+  .c-circle-head{
+    min-height: var(--circle-head-minh);
+    display: grid;
+    grid-template-columns: 40px 1fr 40px; /* left btn | title | right btn/spacer */
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 6px; /* slightly tighter so sub-pill sits closer under title */
+    padding: 2px 0 0;
+  }
+
+  /* Left button: back-to-private */
+  .c-back-private{
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+
+    border: 1px solid color-mix(in srgb, var(--c-teal) 35%, rgba(60,60,60,0.08));
+    background: rgba(245,245,245,0.82);
+
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+
+    box-shadow:
+      0 10px 18px rgba(0,0,0,0.06),
+      inset 0 0 0 1px rgba(255,255,255,0.65);
+
+    transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
+    color: color-mix(in srgb, var(--c-ink) 86%, #000 14%);
+  }
+  .c-back-private:active{ transform: scale(0.96); }
+  .c-back-private:hover{
+    filter: brightness(1.03);
+    box-shadow:
+      0 12px 22px rgba(0,0,0,0.07),
+      inset 0 0 0 1px rgba(255,255,255,0.70);
+  }
+  .c-back-private svg{ width: 20px; height: 20px; }
+
+  /* Right button: action hub (Info/Members + Invite + Share)
+     NOTE: this is purely styling; button must exist in header markup to show.
+  */
+  .c-circle-action{
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+
+    border: 1px solid color-mix(in srgb, var(--c-coral) 40%, rgba(60,60,60,0.08));
+    background: rgba(245,245,245,0.82);
+
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+
+    box-shadow:
+      0 10px 18px rgba(0,0,0,0.06),
+      inset 0 0 0 1px rgba(255,255,255,0.65);
+
+    transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
+    color: color-mix(in srgb, var(--c-ink) 86%, #000 14%);
+  }
+  .c-circle-action:active{ transform: scale(0.96); }
+  .c-circle-action:hover{
+    filter: brightness(1.03);
+    box-shadow:
+      0 12px 22px rgba(0,0,0,0.07),
+      inset 0 0 0 1px rgba(255,255,255,0.70);
+  }
+  .c-circle-action svg{ width: 20px; height: 20px; }
+
+  /* If you still render a spacer instead of a real button on the right,
+     keep geometry identical. */
+  .c-circle-head-spacer{
+    width: 40px;
+    height: 40px;
+  }
+
+  .c-circle-titlewrap{
+    display: grid;
+    place-items: center;
+    min-width: 0;
+  }
+
+  /* Title: TEXT ONLY, centered, stable height */
+  .c-circle-title{
+    font-weight: 950;
+    font-size: 16px;
+    line-height: 1.15;
+    text-align: center;
+
+    /* remove pill look */
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: 0;
+
+    /* stable header geometry */
+    min-height: var(--circle-title-minh);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    /* wrapping allowed, no ellipsis */
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    word-break: break-word;
+
+    /* fallback color */
+    color: var(--c-ink);
+  }
+
+  /* Gradient text sweep: EXACTLY 3 passes then stop */
+  @supports (-webkit-background-clip: text) or (background-clip: text){
+    .c-circle-title{
+      background-image: linear-gradient(
+        90deg,
+        var(--c-teal) 0%,
+        var(--c-coral) 36%,
+        var(--c-ink) 74%,
+        var(--c-teal) 100%
+      );
+      background-size: 220% 100%;
+      background-position: 0% 50%;
+
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+      -webkit-background-clip: text;
+      background-clip: text;
+
+      /* 3 sweeps, then freeze */
+      animation: circleTitleSweep 1.15s ease-in-out 0s 3 alternate both;
+    }
+  }
+
+  @keyframes circleTitleSweep{
+    from { background-position: 0% 50%; }
+    to   { background-position: 100% 50%; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .c-circle-title{ animation: none !important; }
+    .c-back-private,
+    .c-circle-action{ transition: none; }
+  }
+
+  /* ───────── Subbar (date / week-range / month) ───────── */
+  .c-circle-subbar{
+    margin: 0 0 10px; /* slightly tighter overall */
+  }
+
+  .c-circle-subline{
+    display: flex;
+    justify-content: center;
+  }
+
+  .c-circle-subkey{
+    font-weight: 900;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(60,60,60,0.10);
+    background: rgba(245,245,245,0.72);
+    color: rgba(60,60,60,0.78);
+  }
+
+  .c-circle-subkey--range{
+    font-weight: 950;
+    letter-spacing: .2px;
+    color: rgba(60,60,60,0.92);
+  }
+
+  /* ───────── Task cards: circle-only rails ─────────
+     Goal: time (RIGHT) → title (MIDDLE) → actions (FAR LEFT)
+     Works whether the card is just .p-datask or also has .c-taskcard
+  */
+  .circle-view :is(.p-datask, .c-taskcard){
+    direction: rtl;
+    display: grid;
+    grid-template-columns: var(--circle-col-time) 1fr var(--circle-col-actions);
+    align-items: center;
+    column-gap: .45rem;
+    position: relative;
+    overflow: visible; /* allow badge overlap */
+  }
+
+  .circle-view :is(.p-datask, .c-taskcard) .p-time{
+    justify-self: start; /* start in RTL = right */
+    text-align: left;    /* keep 12:30 readable */
+    display: flex;
+    align-items: center;
+    line-height: 1;
+  }
+
+  .circle-view :is(.p-datask, .c-taskcard) .p-body{
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .circle-view :is(.p-datask, .c-taskcard) .p-actions{
+    justify-self: end; /* end in RTL = left */
+    display: grid;
+    grid-auto-flow: column;
+    gap: .45rem;
+  }
+
+  /* ───────── Description open/close ───────── */
+  .circle-view :is(.p-datask, .c-taskcard) .p-desc[hidden]{ display: none !important; }
+
+  .circle-view :is(.p-datask, .c-taskcard) .p-desc{
+    grid-column: 1 / -1;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    padding-top: 0;
+    transition: max-height 180ms ease, opacity 180ms ease, padding-top 180ms ease;
+  }
+
+  .circle-view :is(.p-datask, .c-taskcard).is-open .p-desc{
+    max-height: 220px;
+    opacity: 1;
+    padding-top: 8px;
+  }
+
+  /* ───────── Creator badge: bottom-right in RTL ─────────
+     RTL bottom-right = inset-inline-start.
+  */
+  .circle-view .c-creator-badge{
+    position: absolute;
+    inset-inline-start: 12px; /* RIGHT in RTL */
+    inset-block-end: -8px;
+    max-width: 58%;
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--creator-bd);
+    background: var(--creator-bg);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--circle-card-shadow);
+    pointer-events: none;
+  }
+
+  .circle-view .c-creator-name{
+    display: block;
+    font-weight: 900;
+    font-size: 10px;
+    color: var(--creator-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

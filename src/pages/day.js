@@ -1,5 +1,6 @@
 // /src/pages/day.js
 // Day view — acts only on the item by id, archives via utils/events.
+// Router lifecycle hardened: exports unmount + returns cleanup.
 
 import {
   EVENTS_CHANGED,
@@ -13,6 +14,7 @@ import { fxConfetti, fxInkDelete, bumpTaskCounter } from '../utils/effects.js';
 
 const HEB_DAYS = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
 const pad2 = n => String(n).padStart(2, '0');
+
 const dayParts = d => ({
   dow: HEB_DAYS[d.getDay()],
   md: `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}`
@@ -27,8 +29,13 @@ const escapeHTML = s =>
     "'": '&#39;'
   }[m]));
 
-/* ---------- sub-task state in localStorage ---------- */
+function parseDateKey(dk) {
+  const [y, m, d] = String(dk || '').split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
 
+/* ---------- sub-task state in localStorage ---------- */
 const SUB_LS_PREFIX = 'subtasks-';
 
 function loadSubState(taskId) {
@@ -49,25 +56,10 @@ function saveSubState(taskId, set) {
       SUB_LS_PREFIX + taskId,
       JSON.stringify(Array.from(set))
     );
-  } catch {
-    /* ignore */
-  }
+  } catch {}
 }
 
 /* ---------- description heuristics ---------- */
-
-/**
- * Decide whether description is a NOTE or a LIST of subtasks.
- *
- * Rules:
- *  - Empty  → "empty" (placeholder line, no bullets)
- *  - First line starts with "note:" / "הערה:" → NOTE
- *  - All non-empty lines start with bullet markers (-, •, *, 1., 2) → LIST
- *  - 1 line → NOTE
- *  - 2 short lines without sentence punctuation → LIST (mini subtasks)
- *  - 2+ lines with "sentence" feel (., !, ?) → NOTE
- *  - 3+ plain lines → LIST
- */
 function classifyDescription(text) {
   const raw = (text || '').trim();
   if (!raw) return { kind: 'empty', lines: [] };
@@ -81,7 +73,6 @@ function classifyDescription(text) {
 
   const firstLower = lines[0].toLowerCase();
   if (firstLower.startsWith('note:') || firstLower.startsWith('הערה:')) {
-    // everything after "note:" / "הערה:" is a single note
     const rest = lines.slice(1);
     const noteText = rest.length
       ? rest.join(' ')
@@ -106,21 +97,17 @@ function classifyDescription(text) {
   );
 
   if (lines.length >= 2 && hasSentenceFeel && lines.length <= 3) {
-    // two–three "sentences" → treat as one note
     return { kind: 'note', text: lines.join(' ') };
   }
 
   if (lines.length >= 3) {
-    // three or more short lines → subtasks
     return { kind: 'list', lines };
   }
 
-  // default: small two-line list
   return { kind: 'list', lines };
 }
 
 /* ---------- subtask progress (for mini bar) ---------- */
-
 function getSubtaskProgress(task) {
   const rawDesc = task.desc || task.description || '';
   const classification = classifyDescription(rawDesc);
@@ -140,7 +127,6 @@ function getSubtaskProgress(task) {
 }
 
 /* ---------- description HTML ---------- */
-
 function descHTML(task) {
   const id = task.id;
   const rawDesc = task.desc || task.description || '';
@@ -165,7 +151,6 @@ function descHTML(task) {
     `;
   }
 
-  // list of subtasks
   const items = classification.lines
     .map((line, ix) => {
       const done = subDone.has(ix);
@@ -187,8 +172,26 @@ function descHTML(task) {
   `;
 }
 
-/* ---------- host + state ---------- */
+/* ---------- shell view-switch highlight ---------- */
+function markShellActive(viewKey) {
+  const btns = {
+    day: document.querySelector('[data-viewbtn="day"]'),
+    week: document.querySelector('[data-viewbtn="week"]'),
+    month: document.querySelector('[data-viewbtn="month"]'),
+  };
 
+  Object.entries(btns).forEach(([k, el]) => {
+    if (!el) return;
+    const on = k === viewKey;
+    el.classList.toggle('looz-view-active', on);
+    el.classList.toggle('is-active', on);
+    el.setAttribute('aria-pressed', String(on));
+    if (on) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  });
+}
+
+/* ---------- host + state ---------- */
 function ensureHost(root) {
   let host =
     root.querySelector('#viewRoot') || document.getElementById('viewRoot');
@@ -208,7 +211,6 @@ let state = {
 let boundClickHandler = null;
 
 /* ---------- card template ---------- */
-
 const cardHTML = (t) => {
   const progress = getSubtaskProgress(t);
   const barHTML = progress
@@ -223,8 +225,8 @@ const cardHTML = (t) => {
     : '';
 
   return `
-    <article class="p-datask" data-task data-id="${t.id}">
-      <div class="p-time" dir="ltr">${t.time || '—'}</div>
+    <article class="p-datask" data-task data-id="${escapeHTML(t.id)}">
+      <div class="p-time" dir="ltr">${escapeHTML(t.time || '—')}</div>
       <div class="p-body">
         <div class="p-title">${escapeHTML(t.title || 'ללא כותרת')}</div>
         ${barHTML}
@@ -245,7 +247,6 @@ const emptyHTML = `
 `;
 
 /* ---------- progress bar updater (after click) ---------- */
-
 function updateSubBarForCard(card, set) {
   const total = card.querySelectorAll('[data-subtask]').length;
   if (!total) return;
@@ -259,7 +260,6 @@ function updateSubBarForCard(card, set) {
 }
 
 /* ---------- toggle a single sub-task ---------- */
-
 function toggleSubtask(el, card) {
   const id = card.getAttribute('data-id');
   if (!id) return;
@@ -278,19 +278,20 @@ function toggleSubtask(el, card) {
 }
 
 /* ---------- render ---------- */
-
 function render(host) {
   const dateKey = keyOf(state.date);
   const items = getEventsByDate(dateKey);
   const { dow, md } = dayParts(state.date);
 
+  try { localStorage.setItem('selectedDate', dateKey); } catch {}
+
   host.innerHTML = `
     <section class="p-dayview" aria-label="רשימת משימות ליום">
       <header class="p-day-head">
         <div class="p-day-when" aria-live="polite">
-          <span class="p-when__dow">${dow}</span>
+          <span class="p-when__dow">${escapeHTML(dow)}</span>
           <span class="p-when__dot" aria-hidden="true">·</span>
-          <span class="p-when__md">${md}</span>
+          <span class="p-when__md">${escapeHTML(md)}</span>
         </div>
       </header>
       <div class="p-tasklist">
@@ -298,6 +299,8 @@ function render(host) {
       </div>
     </section>
   `;
+
+  markShellActive('day');
 
   if (!boundClickHandler) {
     boundClickHandler = async (e) => {
@@ -354,14 +357,13 @@ function render(host) {
 }
 
 /* ---------- lifecycle ---------- */
-
 export function mount(root) {
   document.body.setAttribute('data-view', 'day');
   const host = ensureHost(root);
 
   try {
     const sel = localStorage.getItem('selectedDate');
-    if (sel) state.date = new Date(sel);
+    if (sel) state.date = parseDateKey(sel);
   } catch {}
 
   render(host);
@@ -390,9 +392,10 @@ export function mount(root) {
 
   const onEvents = () => render(host);
 
-  state.cleanup?.();
+  unmount();
   document.addEventListener('period-nav', onPeriod);
   document.addEventListener(EVENTS_CHANGED, onEvents);
+
   state.cleanup = () => {
     document.removeEventListener('period-nav', onPeriod);
     document.removeEventListener(EVENTS_CHANGED, onEvents);
@@ -401,4 +404,13 @@ export function mount(root) {
       boundClickHandler = null;
     }
   };
+
+  return state.cleanup;
 }
+
+export function unmount() {
+  try { state.cleanup?.(); } catch {}
+  state.cleanup = null;
+}
+
+export default { mount, unmount };

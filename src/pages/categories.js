@@ -1,217 +1,1381 @@
-// src/pages/categories.js
-// Categories page: mounts into #viewRoot (same as day/week/month pages)
+// /src/pages/categories.js
+// מעגלים – circles page (chips + modern create + tags dropdown + private members mask)
+// Hardened for app architecture:
+// - No global document click leak (bind to hostEl, remove on unmount)
+// - Debounced search
+// - Escape attributes for data-*
+// - Keeps circle navigation keys consistent with router + circle task modal
 
-import { subscribeCategories } from '../services/categories.service.js';
+import { auth } from '../core/firebase.js';
+import {
+  subscribeCategories,
+  createOrGetCategory,
+  joinCategory,
+  leaveCategory,
+  deleteOwnedCategory,
+  getCategoryMembers,
+  getCategoryById,
+  searchCategories,
+  searchUsersByNamePrefix,
+  addUsersToPrivateCategory,
+  getPopularTags,
+  subscribeCircleMessages,
+  sendCircleMessage,
+} from '../services/categories.service.js';
 
-const ICONS = {
-  solo:      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm0 2c-4.97 0-9 2.239-9 5v2h18v-2c0-2.761-4.03-5-9-5Z"/></svg>',
-  couple:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 10a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm10 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3ZM2 19v2h10v-2c0-2.21-3.134-4-7-4s-7 1.79-7 4Zm12 0v2h8v-2c0-2-2.686-3.5-6-3.5S14 17 14 19Z" transform="translate(2 -1)"/></svg>',
-  friends:   '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 10a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm12 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3ZM12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-6 2c-3.314 0-6 1.79-6 4v2h6v-2c0-1.508.755-2.846 1.986-3.79C7.198 14.418 6.623 14 6 14Zm12 0c-.623 0-1.198.418-1.986 1.21C16.245 16.154 17 17.492 17 19v2h6v-2c0-2.21-2.686-4-6-4Zm-6 0c3.866 0 7 1.79 7 4v2H5v-2c0-2.21 3.134-4 7-4Z"/></svg>',
-  family:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 10a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm10 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3ZM4 20v2h8v-2c0-2.21-2.686-4-6-4s-6 1.79-6 4Zm12 0v2h8v-2c0-2.21-2.686-4-6-4s-6 1.79-6 4Z"/></svg>',
-  chores:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v4H4zM7 10h10v10H7z"/></svg>',
-  sport:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 5a2 2 0 1 1 2 2l-1.3 3.25 3.18 2.2A2 2 0 0 1 18 14.5V19h-2v-3.93l-3.2-2.2-1.3 3.28L9 16l1.7-4.28L9 10V8l3 .5z"/></svg>',
-  food:      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 2v11a3 3 0 1 0 2 0V2H7Zm8 0v8h-2v10h2V13h2V2h-2Z"/></svg>',
-  culture:   '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 10l10-6 10 6-10 6-10-6Zm0 4 10 6 10-6v4l-10 6L2 18v-4Z"/></svg>',
-  learn:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 2 8l10 5 10-5-10-5Z"/><path fill="currentColor" d="M4 12v5l8 4 8-4v-5l-8 4-8-4Z"/></svg>',
-  relax:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 12h16v8H4zM9 4h6l1 6H8z"/></svg>',
-  create:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25Zm14.71-9.04a1 1 0 0 0 0-1.41l-1.5-1.5a1 1 0 0 0-1.41 0l-1.13 1.13 3.75 3.75 1.29-1.47Z"/></svg>',
-  indoor:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 10l8-6 8 6v10H4V10Zm10 6h4v-6H6v6h4v-4h4v4Z"/></svg>',
-  outdoor:   '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l4 8H8l4-8Zm0 9l8 11H4L12 11Z"/></svg>',
-  beach:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v2H2zM12 2a6 6 0 0 0-6 6h12a6 6 0 0 0-6-6Zm-8 8h16v2H4z"/></svg>',
-  park:      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l5 9h-3l4 7H6l4-7H7l5-9Z"/></svg>',
-  city:      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 21h18v-2H3v2Zm2-4h5V4H5v13Zm9 0h5V8h-5v9Z"/></svg>',
-  morning:   '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l2 4h4l-3 3 1 4-4-2-4 2 1-4-3-3h4l2-4Z"/></svg>',
-  afternoon: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 6a6 6 0 1 1-6 6 6 6 0 0 1 6-6Zm1 1h-2v5l4 2 1-1-3-1V7Z"/></svg>',
-  evening:   '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 12a9 9 0 1 0 9-9 7 7 0 0 1-9 9Z"/></svg>',
-  night:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 12a8 8 0 1 1-8-8 6 6 0 1 0 8 8Z"/></svg>',
-  spring:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c3 2 4 6 0 10-4-4-3-8 0-10Zm-3 12c3 0 5 2 5 5H4c0-3 2-5 5-5Z"/></svg>',
-  summer:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l2 4 4 2-4 2-2 4-2-4-4-2 4-2 2-4Z"/></svg>',
-  autumn:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 3c-5 0-8 4-8 9H4l7 7c0-5 4-8 9-8V3Z"/></svg>',
-  winter:    '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M11 2h2v6l3-3 1 1-3 3h6v2h-6l3 3-1 1-3-3v6h-2v-6l-3 3-1-1 3-3H2v-2h6L5 6l1-1 3 3V2Z"/></svg>',
-  tasks:     '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v3H4zM4 10h16v3H4zM4 16h16v3H4z"/></svg>',
-};
+const BODY_CAT_CLASS = 'is-categories-page';
 
-const FILTER_GROUPS = [
-  { id:'who', title:'עם מי?', items:[
-    { id:'solo',    label:'לבד',   icon:'solo' },
-    { id:'couple',  label:'זוג',   icon:'couple' },
-    { id:'friends', label:'חבר׳ה', icon:'friends' },
-    { id:'family',  label:'משפחה', icon:'family' },
-  ]},
-  { id:'type', title:'סוג פעילות', items:[
-    { id:'sport',  label:'ספורט',  icon:'sport'  },
-    { id:'food',   label:'אוכל',   icon:'food'   },
-    { id:'culture',label:'תרבות',  icon:'culture'},
-    { id:'learn',  label:'למידה',  icon:'learn'  },
-    { id:'relax',  label:'רילקס',  icon:'relax'  },
-    { id:'create', label:'יצירה',  icon:'create' },
-    { id:'chores', label:'משימות', icon:'chores' },
-    { id:'tasks',  label:'To-Do',  icon:'tasks'  },
-  ]},
-  { id:'when', title:'מתי?', items:[
-    { id:'morning',   label:'בוקר',   icon:'morning'   },
-    { id:'afternoon', label:'צהריים', icon:'afternoon' },
-    { id:'evening',   label:'ערב',    icon:'evening'   },
-    { id:'night',     label:'לילה',   icon:'night'     },
-  ]},
-  { id:'season', title:'עונה', items:[
-    { id:'spring', label:'אביב', icon:'spring' },
-    { id:'summer', label:'קיץ',  icon:'summer' },
-    { id:'autumn', label:'סתיו', icon:'autumn' },
-    { id:'winter', label:'חורף', icon:'winter' },
-  ]},
-  { id:'where', title:'איפה?', items:[
-    { id:'indoor',  label:'בבית', icon:'indoor'  },
-    { id:'outdoor', label:'בחוץ', icon:'outdoor' },
-    { id:'beach',   label:'חוף',  icon:'beach'   },
-    { id:'park',    label:'פארק', icon:'park'    },
-    { id:'city',    label:'עיר',  icon:'city'    },
-  ]},
+// IMPORTANT: do NOT rely on ellipsis. We’ll wrap.
+// Keep input-length cap for data sanity (not for UI ellipsis).
+const TITLE_MAX_CHARS = 24;
+const MAX_TAGS = 10;
+
+// Fake names for privacy mask
+const FAKE_THEMES = [
+  {
+    title: 'כינויים מומצאים (ברור שמומצאים)',
+    list: [
+      'קפטן פלאפל',
+      'נסיכת בורקס',
+      'אביר השניצל',
+      'פרופ׳ חומוס',
+      'סבתא ספינג׳',
+      'הנביא של הפיצוחים',
+      'מכשף הטחינה',
+      'מלכת הסביח',
+      'קוסם הפיתה',
+      'דוקטור שקשוקה',
+      'מלך הקפה שחור',
+      'הג׳ינג׳י מהשוק',
+      'האיש עם הסומסום',
+      'גברת זעתר',
+      'סוכן הלימון',
+      'רב-חובל סודה',
+    ],
+  },
+  {
+    title: 'כינויים מומצאים בסגנון “רחוב ישראלי”',
+    list: [
+      'הבחור מהפיצוציה',
+      'האגדה מהקיוסק',
+      'שומר החנייה',
+      'הטוסטוס של העיר',
+      'המתופף מהטיילת',
+      'המשורר מהתחנה',
+      'אלוף הסבבה',
+      'מפקד הוואטסאפ',
+      'הנינג׳ה של המכולת',
+      'רוקסטאר הרמזור',
+      'הטכנאי של השכונה',
+      'מלכת הבמבה',
+      'האחראי על הקרח',
+      'מאסטר הגזוז',
+      'הקוסם מהאוטובוס',
+    ],
+  },
 ];
 
-const ACTIVITIES = [
-  { id:'a01', title:'ריצת 5K בטיילת', desc:'מסלול קליל עם מוזיקה טובה.', tags:['solo','sport','outdoor','evening','summer','city'] },
-  { id:'a02', title:'מדיטציה מודרכת', desc:'10–15 דקות נשימה עמוקה.', tags:['solo','relax','indoor','morning','winter'] },
-  { id:'a03', title:'קורס קצר ב-JS',  desc:'שיעור אחד ב-freeCodeCamp/MDN.', tags:['solo','learn','indoor','evening'] },
-  { id:'a04', title:'סידור משימות לשבוע', desc:'קפה + לוח משימות.', tags:['solo','tasks','chores','indoor','morning'] },
-  { id:'a11', title:'פיקניק שקיעה',   desc:'גבינות, רוזה, שמיכה רכה.', tags:['couple','food','outdoor','evening','spring','park'] },
-  { id:'a12', title:'דייט ציור בזוג',  desc:'אקריליק על קנווס.', tags:['couple','create','indoor','evening','winter'] },
-  { id:'a13', title:'שיעור סלסה',      desc:'חוג מתחילים בעיר.', tags:['couple','sport','culture','city','evening'] },
-  { id:'a21', title:'אליאס / קלפים',  desc:'חבר׳ה, חטיפים וצחוקים.', tags:['friends','culture','indoor','evening'] },
-  { id:'a22', title:'טורניר פוטסאל',  desc:'5×5 במגרש שכונתי.', tags:['friends','sport','outdoor','afternoon','summer','city'] },
-  { id:'a23', title:'סשן צילום בחוף', desc:'תמונות זהב לשקיעה.', tags:['friends','create','outdoor','beach','evening','summer'] },
-  { id:'a31', title:'טיול יער קצר',    desc:'מסלול מעגלי ומשחקים.', tags:['family','outdoor','park','morning','spring'] },
-  { id:'a32', title:'אפיית פיצה',      desc:'כל אחד בוחר טופינג.', tags:['family','food','create','indoor','evening'] },
-  { id:'a33', title:'מוזיאון ילדים',   desc:'למידה אינטראקטיבית.', tags:['family','culture','learn','city','afternoon'] },
-];
+function pickFakeNames(n = 8) {
+  const theme = FAKE_THEMES[Math.floor(Math.random() * FAKE_THEMES.length)];
+  const pool = [...theme.list];
+  const out = [];
+  while (out.length < n && pool.length) {
+    const i = Math.floor(Math.random() * pool.length);
+    out.push(pool.splice(i, 1)[0]);
+  }
+  return { themeTitle: theme.title, names: out };
+}
 
-// PUBLIC: mount like other pages
-export function mount(app){
-  document.body.setAttribute('data-view','categories');
+function ensureHost(root) {
+  let outer =
+    root?.querySelector?.('#viewRoot') || document.getElementById('viewRoot');
+  if (!outer) {
+    outer = document.createElement('div');
+    outer.id = 'viewRoot';
+    root.appendChild(outer);
+  }
+  return outer;
+}
 
-  const viewRoot =
-    (app && app.querySelector?.('#viewRoot')) ||
-    document.getElementById('viewRoot') ||
-    app || document.body;
+let hostEl = null;
+let unsubCats = null;
 
-  viewRoot.innerHTML = `
-    <section class="p-categories">
-      <header class="cat-head">
-        <h1>קטגוריות</h1>
-        <p class="sub">בחרו קטגוריות — נקפיץ רעיונות שמתאימים לכם עכשיו</p>
-      </header>
+let myCategories = [];
+let searchResults = [];
 
-      <div class="cat-user" data-user-cats hidden></div>
+let activeCategory = null;
+let activeMembers = [];
 
-      <div class="cat-filters" dir="rtl"></div>
-      <div class="cat-actions">
-        <button class="cat-clear" type="button" aria-label="איפוס">איפוס</button>
-        <div class="cat-count" aria-live="polite"></div>
-      </div>
-      <div class="cat-results" role="list"></div>
-    </section>
-  `;
+let inviteCandidates = [];
+let inviteSelected = [];
 
-  buildFilters(viewRoot.querySelector('.cat-filters'));
+let activeChatUnsub = null;
+let activeChatMsgs = [];
 
-  const state = { selected: new Set() };
+let tagFilter = null;
 
-  const onToggle = (id, el) => {
-    if (state.selected.has(id)) { state.selected.delete(id); el.classList.remove('is-on'); }
-    else { state.selected.add(id); el.classList.add('is-on'); }
-    renderResults(state, viewRoot);
-  };
+// Bound handlers for clean unmount
+let _onHostClick = null;
+let _onSearchInput = null;
+let _onSearchClear = null;
 
-  viewRoot.querySelectorAll('.chip').forEach(chip=>{
-    chip.addEventListener('click', ()=> onToggle(chip.dataset.id, chip));
-  });
-  viewRoot.querySelector('.cat-clear')?.addEventListener('click', ()=>{
-    state.selected.clear();
-    viewRoot.querySelectorAll('.chip.is-on').forEach(c=>c.classList.remove('is-on'));
-    renderResults(state, viewRoot);
-  });
-
-  // fire once
-  renderResults(state, viewRoot);
-
-  // hook to Firestore/LS for the user's own categories
-  subscribeCategories((list) => {
-    renderUserCategories(viewRoot, list);
+function escapeHTML(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (m) => {
+    const map = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    };
+    return map[m] || m;
   });
 }
 
-function renderUserCategories(root, list) {
-  const box = root.querySelector('[data-user-cats]');
-  if (!box) return;
-  if (!list || !list.length) {
-    box.hidden = true;
-    box.innerHTML = '';
-    return;
-  }
-  box.hidden = false;
-  box.innerHTML = `
-    <h2 class="sec-title">הקטגוריות שלי</h2>
-    <div class="chip-grid" role="group">
-      ${list.map((c) => `
-        <span class="chip chip--user" style="${c.color ? `--chip-color:${c.color};` : ''}">
-          ${c.icon ? `<span class="chip-ic">${c.icon}</span>` : ''}
-          <span class="chip-tx">${c.name || 'ללא שם'}</span>
-        </span>
-      `).join('')}
+// Attribute-safe escaping (same transform is fine for data-* values)
+const escAttr = escapeHTML;
+
+function norm(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function clampName(s) {
+  return String(s || '').trim().slice(0, TITLE_MAX_CHARS);
+}
+
+function isOwnerOf(cat) {
+  const u = auth.currentUser;
+  return !!u && cat?.ownerId === u.uid;
+}
+
+function membershipFor(catId) {
+  return myCategories.find((c) => c.id === catId) || null;
+}
+
+// deterministic accent class from id
+function accentClassFor(id) {
+  const s = String(id || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const k = (h % 6) + 1; // 1..6
+  return `chip--a${k}`;
+}
+
+function formatCount(cat, viewerIsOwner) {
+  if (cat.membersPrivate && !viewerIsOwner) return 'פרטי';
+  const count = Number(cat.membersCount || 0);
+  const max = Number(cat.maxMembers || 0);
+  if (max > 0) return `${count}/${max} משתתפים`;
+  return `${count} משתתפים`;
+}
+
+/* ─────────────────────────────
+   Base render
+   ───────────────────────────── */
+
+function renderBase() {
+  if (!hostEl) return;
+
+  hostEl.innerHTML = `
+    <div class="p-categories">
+      <header class="cat-head">
+        <h1>מעגלים</h1>
+        <div class="sub">מצא / צור מעגלים ופעילויות שמתאימות לך</div>
+      </header>
+
+      <div class="cat-search-row">
+        <div class="cat-search-shell">
+          <span class="cat-search-ic">🔎</span>
+          <input type="search" dir="rtl" class="cat-search-input"
+            placeholder="חיפוש לפי שם… או #תגית"
+            data-role="search-input" />
+          <button type="button" class="cat-search-clear" data-role="search-clear" aria-label="ניקוי">✕</button>
+        </div>
+      </div>
+
+      <div class="cat-toolbar">
+        <button type="button" class="cat-toolbar-btn cat-toolbar-btn--primary" data-role="open-create">
+          + יצירת מעגל
+        </button>
+        <button type="button" class="cat-toolbar-btn cat-toolbar-btn--ghost" data-role="open-tag-filter">
+          פילטר תגיות
+        </button>
+      </div>
+
+      <section class="cat-section cat-section--search" data-role="search-section" data-has-search="false">
+        <div class="cat-section-title">תוצאות חיפוש</div>
+        <div class="cat-search-results">
+          <div class="chip-grid" data-role="search-list"></div>
+        </div>
+      </section>
+
+      <section class="cat-section cat-section--owned" data-role="owned-section">
+        <div class="cat-section-title">מעגלים שיצרתי</div>
+        <div class="chip-grid" data-role="owned-grid"></div>
+        <div class="cat-empty" data-role="owned-empty" style="display:none">עדיין לא יצרת מעגלים.</div>
+      </section>
+
+      <section class="cat-section cat-section--member" data-role="member-section">
+        <div class="cat-section-title">מעגלים שאני משתתף בהם</div>
+        <div class="chip-grid" data-role="member-grid"></div>
+        <div class="cat-empty" data-role="member-empty" style="display:none">עדיין לא הצטרפת למעגלים.</div>
+      </section>
     </div>
   `;
 }
 
-function buildFilters(host){
-  host.innerHTML = '';
-  FILTER_GROUPS.forEach(group=>{
-    const sec = document.createElement('section');
-    sec.className = 'filter-sec';
-    sec.innerHTML = `<h2 class="sec-title">${group.title}</h2><div class="chip-grid" role="group"></div>`;
-    const grid = sec.querySelector('.chip-grid');
-    group.items.forEach(it=>{
-      const chip = document.createElement('button');
-      chip.className = 'chip';
-      chip.type = 'button';
-      chip.dataset.id = it.id;
-      chip.innerHTML = `<span class="chip-ic">${ICONS[it.icon]||''}</span><span class="chip-tx">${it.label}</span>`;
-      grid.appendChild(chip);
-    });
-    host.appendChild(sec);
-  });
+function ensureBaseDOM() {
+  if (!hostEl) return false;
+  const ok =
+    hostEl.querySelector('[data-role="owned-grid"]') &&
+    hostEl.querySelector('[data-role="member-grid"]') &&
+    hostEl.querySelector('[data-role="search-list"]') &&
+    hostEl.querySelector('[data-role="search-input"]');
+  if (ok) return true;
+
+  renderBase();
+  attachEvents();
+  return true;
 }
 
-function renderResults(state, root){
-  const box   = root.querySelector('.cat-results');
-  const count = root.querySelector('.cat-count');
-  const want  = [...state.selected];
+/* ─────────────────────────────
+   Chips render
+   ───────────────────────────── */
 
-  let list = ACTIVITIES;
-  if (want.length) list = ACTIVITIES.filter(a => want.every(t => a.tags.includes(t)));
+function chipInner(cat, viewerIsOwner) {
+  const safeName = escapeHTML(clampName(cat.name || ''));
+  const ownerLine = escapeHTML(cat.ownerName || 'מארח/ת');
+  const cityLine = escapeHTML(cat.city || '');
+  const countLine = escapeHTML(formatCount(cat, viewerIsOwner));
 
-  count.textContent = want.length ? `נמצאו ${list.length} תוצאות` : `הצעות פופולריות (בחר/י קטגוריות לסינון)`;
-
-  box.innerHTML = list.length ? '' : `<div class="cat-empty">לא נמצאו תוצאות. נסו להסיר חלק מהמסננים.</div>`;
-  list.forEach(a=>{
-    const card = document.createElement('article');
-    card.className = 'res-card';
-    card.setAttribute('role','listitem');
-    card.innerHTML = `
-      <div class="res-title">${a.title}</div>
-      <div class="res-desc">${a.desc}</div>
-      <div class="res-tags">${a.tags.slice(0,4).map(t=>`<span class="tag">${labelFor(t)}</span>`).join('')}</div>
-    `;
-    card.addEventListener('click', ()=> alert('בקרוב: פתיחת כרטיס פעילות/יצירת אירוע'));
-    box.appendChild(card);
-  });
+  return `
+    <div class="chip-main">
+      <div class="chip-title">${safeName}</div>
+      <div class="chip-sub">
+        <div class="chip-sub__creator">${ownerLine}</div>
+        <div class="chip-sub__city">${cityLine}</div>
+        <div class="chip-sub__count">${countLine}</div>
+      </div>
+    </div>
+  `;
 }
 
-function labelFor(id){
-  for (const g of FILTER_GROUPS) {
-    const f = g.items.find(i=>i.id===id);
-    if (f) return f.label;
+function renderChipHTML(cat) {
+  const viewerIsOwner = cat.role === 'owner';
+  const roleClass = viewerIsOwner ? 'chip--owner' : 'chip--member';
+  const accent = accentClassFor(cat.id);
+
+  return `
+    <button type="button"
+      class="chip ${roleClass} ${accent}"
+      data-role="open-category"
+      data-id="${escAttr(cat.id)}">
+      ${chipInner(cat, viewerIsOwner)}
+    </button>
+  `;
+}
+
+function renderMyCategories() {
+  if (!hostEl) return;
+  ensureBaseDOM();
+
+  const ownedGrid = hostEl.querySelector('[data-role="owned-grid"]');
+  const memberGrid = hostEl.querySelector('[data-role="member-grid"]');
+  const ownedEmpty = hostEl.querySelector('[data-role="owned-empty"]');
+  const memberEmpty = hostEl.querySelector('[data-role="member-empty"]');
+
+  if (!ownedGrid || !memberGrid || !ownedEmpty || !memberEmpty) return;
+
+  const owned = myCategories.filter((c) => c.role === 'owner');
+  const member = myCategories.filter((c) => c.role !== 'owner');
+
+  ownedEmpty.style.display = owned.length ? 'none' : '';
+  memberEmpty.style.display = member.length ? 'none' : '';
+
+  ownedGrid.innerHTML = owned.map(renderChipHTML).join('');
+  memberGrid.innerHTML = member.map(renderChipHTML).join('');
+}
+
+function renderMyCategoriesWithFilter() {
+  if (!tagFilter) return renderMyCategories();
+  if (!hostEl) return;
+  ensureBaseDOM();
+
+  const ownedGrid = hostEl.querySelector('[data-role="owned-grid"]');
+  const memberGrid = hostEl.querySelector('[data-role="member-grid"]');
+  const ownedEmpty = hostEl.querySelector('[data-role="owned-empty"]');
+  const memberEmpty = hostEl.querySelector('[data-role="member-empty"]');
+
+  if (!ownedGrid || !memberGrid || !ownedEmpty || !memberEmpty) return;
+
+  const owned = myCategories.filter(
+    (c) => c.role === 'owner' && (c.tags || []).includes(tagFilter)
+  );
+  const member = myCategories.filter(
+    (c) => c.role !== 'owner' && (c.tags || []).includes(tagFilter)
+  );
+
+  ownedEmpty.style.display = owned.length ? 'none' : '';
+  memberEmpty.style.display = member.length ? 'none' : '';
+
+  ownedGrid.innerHTML = owned.map(renderChipHTML).join('');
+  memberGrid.innerHTML = member.map(renderChipHTML).join('');
+}
+
+/* ─────────────────────────────
+   Search results — chip style + ONLY JOIN BUTTON
+   ───────────────────────────── */
+
+function renderSearchResults() {
+  if (!hostEl) return;
+  ensureBaseDOM();
+
+  const section = hostEl.querySelector('[data-role="search-section"]');
+  const list = hostEl.querySelector('[data-role="search-list"]');
+  if (!section || !list) return;
+
+  const has = searchResults.length > 0;
+  section.dataset.hasSearch = has ? 'true' : 'false';
+  if (!has) {
+    list.innerHTML = '';
+    return;
   }
-  return id;
+
+  list.innerHTML = searchResults
+    .map((c) => {
+      const mem = membershipFor(c.id);
+      const viewerIsOwner = isOwnerOf(c);
+      const accent = accentClassFor(c.id);
+
+      if (mem) {
+        const merged = { ...c, role: mem.role };
+        const roleClass = mem.role === 'owner' ? 'chip--owner' : 'chip--member';
+        return `
+          <button type="button"
+            class="chip ${roleClass} ${accent}"
+            data-role="open-category"
+            data-id="${escAttr(c.id)}">
+            ${chipInner(merged, mem.role === 'owner')}
+          </button>
+        `;
+      }
+
+      return `
+        <div class="chip chip--search ${accent}" data-role="open-category" data-id="${escAttr(c.id)}">
+          ${chipInner(c, viewerIsOwner)}
+          <button type="button" class="chip-join-btn" data-role="join-category" data-id="${escAttr(c.id)}">
+            הצטרפות
+          </button>
+        </div>
+      `;
+    })
+    .join('');
 }
 
-export default { mount };
+/* ─────────────────────────────
+   Details modal + chat
+   ───────────────────────────── */
+
+function closeDetailsModal({ keepState = false } = {}) {
+  const existing = document.querySelector('.cat-details-modal');
+  if (existing) existing.remove();
+
+  if (!keepState) {
+    activeCategory = null;
+    activeMembers = [];
+  }
+}
+
+function closeChatModal() {
+  const existing = document.querySelector('.cat-chat-modal');
+  if (existing) existing.remove();
+  if (activeChatUnsub) {
+    activeChatUnsub();
+    activeChatUnsub = null;
+  }
+  activeChatMsgs = [];
+}
+
+function renderChatModal(cat) {
+  closeChatModal();
+
+  const modal = document.createElement('div');
+  modal.className = 'cat-chat-modal';
+  modal.innerHTML = `
+    <div class="cat-chat-backdrop" data-role="close-chat"></div>
+    <article class="cat-chat-card">
+      <header class="cat-chat-head">
+        <button class="cat-chat-x" type="button" data-role="close-chat">✕</button>
+        <div class="cat-chat-title">צ׳אט · ${escapeHTML(clampName(cat.name || ''))}</div>
+        <span></span>
+      </header>
+
+      <div class="cat-chat-list" data-role="chat-list"></div>
+
+      <form class="cat-chat-compose" data-role="chat-form">
+        <input class="cat-chat-input" dir="rtl" maxlength="420"
+          placeholder="כתוב הודעה…"
+          data-role="chat-input" />
+        <button class="cat-chat-send" type="submit" aria-label="שליחה">➤</button>
+      </form>
+    </article>
+  `;
+
+  const listEl = modal.querySelector('[data-role="chat-list"]');
+
+  function paint() {
+    const me = auth.currentUser?.uid;
+    listEl.innerHTML = (activeChatMsgs || [])
+      .map((m) => {
+        const mine = m.senderUid === me;
+        return `
+          <div class="chat-bubble ${mine ? 'is-mine' : ''}">
+            <div class="chat-meta">${escapeHTML(m.senderName || 'משתמש')}</div>
+            <div class="chat-text">${escapeHTML(m.text || '')}</div>
+          </div>
+        `;
+      })
+      .join('');
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  activeChatUnsub = subscribeCircleMessages(cat.id, (rows) => {
+    activeChatMsgs = rows || [];
+    paint();
+  });
+
+  modal.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t.matches('[data-role="close-chat"],.cat-chat-backdrop')) closeChatModal();
+  });
+
+  modal
+    .querySelector('[data-role="chat-form"]')
+    .addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const input = modal.querySelector('[data-role="chat-input"]');
+      const text = input.value.trim();
+      if (!text) return;
+
+      try {
+        await sendCircleMessage(cat.id, text);
+        input.value = '';
+      } catch (e) {
+        console.warn('[chat] send failed', e);
+        alert('לא ניתן לשלוח הודעה כרגע.');
+      }
+    });
+
+  document.body.appendChild(modal);
+}
+
+function renderDetailsModal() {
+  if (!activeCategory) return;
+
+  const cat = activeCategory;
+  const mem = membershipFor(cat.id);
+  const viewerIsOwner = isOwnerOf(cat);
+  const viewerIsMember = !!mem;
+
+  const countLine = formatCount(cat, viewerIsOwner);
+
+  const tags = Array.isArray(cat.tags) ? cat.tags : [];
+  const tagsHTML = tags.length
+    ? `<div class="cat-details-tags">${tags
+        .map((t) => `<span class="cat-details-tag">#${escapeHTML(t)}</span>`)
+        .join('')}</div>`
+    : '';
+
+  let membersHTML = '';
+  let membersTitle = 'משתתפים';
+
+  if (cat.membersPrivate && !viewerIsOwner) {
+    membersTitle = 'משתתפים (מוסתר)';
+    const count = Math.max(3, Math.min(10, Number(cat.membersCount || 0) || 6));
+    const fake = pickFakeNames(count);
+    membersHTML = `
+      <div class="cat-private-note">
+        <strong>שימו לב:</strong> השמות כאן הם <strong>כינויים מומצאים</strong> כדי לשמור על פרטיות המשתתפים.
+        (${escapeHTML(fake.themeTitle)})
+      </div>
+      <ul class="cat-details-members">
+        ${fake.names
+          .map((nm) => `
+            <li class="cat-details-member">
+              <span class="cat-details-member-name">${escapeHTML(nm)}</span>
+              <span class="cat-details-member-role">כינוי</span>
+            </li>`)
+          .join('')}
+      </ul>
+    `;
+  } else {
+    const rows = (activeMembers || []).filter((m) => m.role !== 'owner');
+    membersHTML = `
+      <ul class="cat-details-members">
+        ${
+          rows.length
+            ? rows
+                .map((m) => `
+          <li class="cat-details-member">
+            <span class="cat-details-member-name">${escapeHTML(m.displayName || 'משתתף/ת')}</span>
+            <span class="cat-details-member-role">משתתף/ת</span>
+          </li>`)
+                .join('')
+            : `<li class="cat-details-member"><span>אין משתתפים נוספים כרגע.</span></li>`
+        }
+      </ul>
+    `;
+  }
+
+  const modal = document.createElement('div');
+  modal.className = 'cat-details-modal';
+  modal.innerHTML = `
+    <div class="cat-details-backdrop" data-role="close"></div>
+    <article class="cat-details-card ${accentClassFor(cat.id)}">
+      <header class="cat-details-head">
+        <button class="cat-details-x" type="button" data-role="close">✕</button>
+        <h2 class="cat-details-title">${escapeHTML(clampName(cat.name || ''))}</h2>
+
+        <button class="cat-details-chat" type="button" data-role="open-chat" aria-label="צ׳אט מעגל">
+          <span class="cat-details-chat-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" focusable="false" aria-hidden="true">
+              <path d="M20 4H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3v3l4-3h9a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"
+                fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              <path d="M7 9h10M7 12h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </button>
+      </header>
+
+      <div class="cat-details-sub">
+        מנוהל על ידי <span class="cat-details-owner-name">${escapeHTML(cat.ownerName || 'מארח/ת')}</span>
+      </div>
+
+      <div class="cat-details-sub">
+        עיר: <span class="cat-details-city">${escapeHTML(cat.city || '')}</span>
+      </div>
+
+      <div class="cat-details-count">
+        <span class="cat-details-count-number">${escapeHTML(countLine)}</span>
+        ${cat.isPrivate ? ' · מעגל פרטי' : ''}
+        ${cat.membersPrivate ? ' · משתתפים מוסתרים' : ''}
+      </div>
+
+      ${tagsHTML}
+
+      ${cat.description ? `<p class="cat-details-desc">${escapeHTML(cat.description)}</p>` : ''}
+
+      <h3 class="cat-details-sec-title">${membersTitle}</h3>
+      ${membersHTML}
+
+      <div class="cat-details-actions">
+        ${
+          viewerIsMember
+            ? `<button type="button" class="c-btn c-btn--primary" data-role="open-circle-day">משימות מעגל</button>`
+            : `<button type="button" class="c-btn c-btn--primary" data-role="join-current">הצטרפות למעגל</button>`
+        }
+
+        ${
+          viewerIsOwner
+            ? `<button type="button" class="c-btn c-btn--ghost" data-role="delete-current">מחיקת המעגל</button>`
+            : viewerIsMember
+            ? `<button type="button" class="c-btn c-btn--ghost" data-role="leave-current">עזיבת המעגל</button>`
+            : `<button type="button" class="c-btn c-btn--ghost" data-role="close">סגירה</button>`
+        }
+      </div>
+
+      ${
+        viewerIsOwner
+          ? `<div class="cat-details-warning">
+              יוצר/ת המעגל לא יכול/ה “לעזוב”. למחיקה — השתמש/י בכפתור מחיקה.
+            </div>`
+          : ''
+      }
+    </article>
+  `;
+
+  closeDetailsModal({ keepState: true });
+  document.body.appendChild(modal);
+
+  modal.addEventListener('click', async (ev) => {
+    const t = ev.target;
+
+    if (t.matches('.cat-details-backdrop,[data-role="close"],.cat-details-x')) {
+      closeDetailsModal();
+      return;
+    }
+
+    if (t.closest('[data-role="open-chat"]')) {
+      if (!viewerIsMember) {
+        alert('כדי לפתוח צ׳אט, צריך להצטרף למעגל.');
+        return;
+      }
+      renderChatModal(cat);
+      return;
+    }
+
+    if (t.closest('[data-role="open-circle-day"]')) {
+      // Bullet-proof: set BOTH category + circle keys (views + create modal rely on these)
+      try {
+        sessionStorage.setItem('circleDay.categoryId', cat.id);
+        sessionStorage.setItem('circleDay.categoryName', cat.name || '');
+
+        sessionStorage.setItem('looz.activeCategoryId', cat.id);
+        sessionStorage.setItem('looz.activeCategoryName', cat.name || '');
+
+        sessionStorage.setItem('looz.activeCircleId', cat.id);
+        sessionStorage.setItem('looz.activeCircleName', cat.name || '');
+
+        sessionStorage.setItem(
+          'looz.activeCircle',
+          JSON.stringify({ id: cat.id, name: cat.name || '', title: cat.name || '' })
+        );
+      } catch {}
+
+      closeDetailsModal();
+      location.hash = '#/circle-day';
+      return;
+    }
+
+    if (t.closest('[data-role="join-current"]')) {
+      try {
+        await joinCategory(cat.id);
+        await openCategoryById(cat.id);
+      } catch (e) {
+        console.warn('[join-current] failed', e);
+        alert(e.code === 'FULL' ? 'המעגל מלא.' : 'לא ניתן להצטרף כרגע.');
+      }
+      return;
+    }
+
+    if (t.closest('[data-role="leave-current"]')) {
+      if (!confirm('לעזוב את המעגל?')) return;
+      try {
+        await leaveCategory(cat.id);
+        closeDetailsModal();
+      } catch (e) {
+        console.warn('[leave] failed', e);
+        alert(
+          e.code === 'OWNER_CANNOT_LEAVE'
+            ? 'יוצר/ת לא יכול/ה לעזוב.'
+            : 'לא ניתן לעזוב כרגע.'
+        );
+      }
+      return;
+    }
+
+    if (t.closest('[data-role="delete-current"]')) {
+      if (!confirm('למחוק את המעגל? פעולה זו בלתי הפיכה.')) return;
+      try {
+        await deleteOwnedCategory(cat.id);
+        closeDetailsModal();
+      } catch (e) {
+        console.warn('[delete] failed', e);
+        alert('לא ניתן למחוק כרגע.');
+      }
+      return;
+    }
+  });
+}
+
+/* ─────────────────────────────
+   Open category
+   ───────────────────────────── */
+
+async function openCategoryById(id) {
+  if (!id) return;
+
+  let cat =
+    myCategories.find((c) => c.id === id) ||
+    searchResults.find((c) => c.id === id) ||
+    null;
+
+  try {
+    const fresh = await getCategoryById(id);
+    if (fresh) cat = { ...(cat || {}), ...fresh };
+  } catch (e) {
+    console.warn('[getCategoryById] failed', e);
+  }
+  if (!cat) return;
+
+  activeCategory = { ...cat };
+
+  try {
+    activeMembers = await getCategoryMembers(id);
+  } catch (e) {
+    console.warn('[getCategoryMembers] failed', e);
+    activeMembers = [];
+  }
+
+  renderDetailsModal();
+
+  setTimeout(async () => {
+    try {
+      const fresh = await getCategoryById(id);
+      if (!fresh) return;
+      activeCategory = { ...activeCategory, ...fresh };
+      renderDetailsModal();
+    } catch {}
+  }, 650);
+}
+
+/* ─────────────────────────────
+   Tag filter modal
+   ───────────────────────────── */
+
+function closeTagFilterModal() {
+  const m = document.querySelector('.cat-tagfilter-modal');
+  if (m) m.remove();
+}
+
+async function openTagFilterModal() {
+  closeTagFilterModal();
+
+  let tags = [];
+  try {
+    tags = await getPopularTags(24);
+  } catch {
+    tags = [];
+  }
+
+  const modal = document.createElement('div');
+  modal.className = 'cat-tagfilter-modal';
+  modal.innerHTML = `
+    <div class="cat-tagfilter-backdrop" data-role="close-tagfilter"></div>
+    <article class="cat-tagfilter-card">
+      <header class="cat-tagfilter-head">
+        <button class="cat-tagfilter-x" type="button" data-role="close-tagfilter">✕</button>
+        <div class="cat-tagfilter-title">סינון לפי תגית</div>
+        <button class="cat-tagfilter-clear" type="button" data-role="clear-tagfilter">נקה</button>
+      </header>
+
+      <div class="cat-tagfilter-body">
+        <div class="cat-tagfilter-hint">בחר/י תגית — נסנן גם את “המעגלים שלי” וגם חיפוש.</div>
+        <div class="cat-tagfilter-chips" data-role="tagfilter-chips">
+          ${
+            tags.length
+              ? tags
+                  .map((t) =>
+                    `<button type="button" class="chip-tagpick" data-tag="${escAttr(t)}">#${escapeHTML(t)}</button>`
+                  )
+                  .join('')
+              : `<div class="cat-empty">אין עדיין תגיות פופולריות.</div>`
+          }
+        </div>
+      </div>
+    </article>
+  `;
+
+  modal.addEventListener('click', (ev) => {
+    const t = ev.target;
+
+    if (t.matches('[data-role="close-tagfilter"],.cat-tagfilter-backdrop')) {
+      closeTagFilterModal();
+      return;
+    }
+
+    if (t.matches('[data-role="clear-tagfilter"]')) {
+      tagFilter = null;
+      renderMyCategoriesWithFilter();
+      renderSearchResults();
+      closeTagFilterModal();
+      return;
+    }
+
+    const btn = t.closest('.chip-tagpick');
+    if (btn) {
+      tagFilter = btn.getAttribute('data-tag');
+      renderMyCategoriesWithFilter();
+      renderSearchResults();
+      closeTagFilterModal();
+    }
+  });
+
+  document.body.appendChild(modal);
+}
+
+/* ─────────────────────────────
+   Create modal — UX stack + tag dropdown + invite search
+   ───────────────────────────── */
+
+function openCreateModal() {
+  inviteCandidates = [];
+  inviteSelected = [];
+
+  const modal = document.createElement('div');
+  modal.className = 'cat-create-modal';
+  modal.innerHTML = `
+    <div class="cat-create-backdrop" data-role="close-create"></div>
+    <article class="cat-create-card">
+      <header class="cat-create-head">
+        <h2 class="cat-create-title">יצירת מעגל</h2>
+        <button class="cat-create-x" type="button" data-role="close-create">✕</button>
+      </header>
+
+      <form class="cat-create-form" data-role="create-form">
+
+        <div class="f-row">
+          <div class="f-field">
+            <label class="f-label">שם המעגל <span class="req">*</span></label>
+            <input class="f-input" dir="rtl" maxlength="${TITLE_MAX_CHARS}" data-role="field-name" />
+            <div class="cat-create-hint">עד ${TITLE_MAX_CHARS} תווים.</div>
+          </div>
+
+          <div class="f-field">
+            <label class="f-label">עיר <span class="req">*</span></label>
+            <input class="f-input" dir="rtl" data-role="field-city" placeholder="למשל: אשדוד / קרית אונו" />
+            <div class="cat-create-hint">עיר עוזרת למצא מעגלים לידך.</div>
+          </div>
+        </div>
+
+        <div class="f-card">
+          <div class="f-field f-field--inline">
+            <span class="f-label">מעגל פרטי (הצטרפות בהזמנה בלבד)</span>
+            <button type="button" class="c-toggle" data-role="field-isPrivate" aria-label="private toggle"></button>
+          </div>
+
+          <div class="f-field f-field--inline">
+            <span class="f-label">הסתרת שמות המשתתפים (לא־בעלים)</span>
+            <button type="button" class="c-toggle" data-role="field-membersPrivate" aria-label="members private toggle"></button>
+          </div>
+
+          <div class="cat-create-hint">במעגל פרטי — התיאור לא חובה.</div>
+        </div>
+
+        <div class="f-field">
+          <label class="f-label">תיאור (חובה במעגל ציבורי)</label>
+          <textarea class="f-textarea" dir="rtl" maxlength="220" data-role="field-desc"
+            placeholder="כמה מילים מה עושים כאן, למי זה מתאים, שעות/ימים אם יש…"></textarea>
+          <div class="f-charrow">
+            <span>מקס׳ 220 תווים</span>
+            <span class="f-charrow-count" data-role="desc-count">0/220</span>
+          </div>
+        </div>
+
+        <div class="f-field">
+          <label class="f-label">תגיות</label>
+
+          <div class="tagselect" data-role="tagselect">
+            <button type="button" class="tagselect-btn" data-role="open-tag-dd">
+              הוסף תגיות
+              <span class="tagselect-caret">▾</span>
+            </button>
+
+            <div class="tagselect-chips" data-role="tag-chips"></div>
+
+            <div class="tagselect-dd" data-role="tag-dd" aria-hidden="true">
+              <div class="tagselect-dd-head">
+                <input class="tagselect-input" dir="rtl" data-role="tag-input" placeholder="חיפוש/הוספת תגית…" />
+                <button type="button" class="tagselect-close" data-role="close-tag-dd">✕</button>
+              </div>
+              <div class="tagselect-dd-body" data-role="tag-suggestions"></div>
+              <div class="tagselect-dd-foot">
+                <div class="tagselect-hint">Enter להוספה · עד ${MAX_TAGS} תגיות</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="f-field">
+          <label class="f-label">מקסימום משתתפים (לא חובה)</label>
+          <input class="f-input" dir="rtl" inputmode="numeric" data-role="field-max" />
+          <div class="cat-create-hint">השאר ריק אם אין גבול.</div>
+        </div>
+
+        <div class="f-field">
+          <label class="f-label">הזמנת משתתפים לפי שם (אופציונלי)</label>
+          <input class="f-input" dir="rtl" data-role="invite-search" placeholder="התחל להקליד…" />
+          <div class="cat-invite-list" data-role="invite-selected"></div>
+          <div class="cat-invite-results" data-role="invite-results"></div>
+        </div>
+
+        <div class="cat-error" data-role="error" style="display:none"></div>
+
+        <div class="cat-create-actions">
+          <button type="submit" class="c-btn c-btn--primary">שמירה</button>
+        </div>
+      </form>
+    </article>
+  `;
+
+  const dd = modal.querySelector('[data-role="tag-dd"]');
+  const openDdBtn = modal.querySelector('[data-role="open-tag-dd"]');
+  const closeDdBtn = modal.querySelector('[data-role="close-tag-dd"]');
+  const tagInput = modal.querySelector('[data-role="tag-input"]');
+  const sugEl = modal.querySelector('[data-role="tag-suggestions"]');
+  const chipEl = modal.querySelector('[data-role="tag-chips"]');
+
+  const errBox = modal.querySelector('[data-role="error"]');
+  const descEl = modal.querySelector('[data-role="field-desc"]');
+  const descCount = modal.querySelector('[data-role="desc-count"]');
+  const isPrivateToggle = modal.querySelector('[data-role="field-isPrivate"]');
+
+  let tags = [];
+  let popular = [];
+
+  (async () => {
+    try {
+      popular = await getPopularTags(24);
+    } catch {
+      popular = [];
+    }
+    paintSuggestions('');
+  })();
+
+  function paintChips() {
+    chipEl.innerHTML = tags
+      .map((t) => `
+        <button type="button" class="tagchip" data-tag="${escAttr(t)}">
+          <span>#${escapeHTML(t)}</span><span class="tagchip-x">✕</span>
+        </button>
+      `)
+      .join('');
+  }
+
+  function addTag(raw) {
+    const cleaned = norm(
+      String(raw || '')
+        .replace(/^#/, '')
+        .replace(/[^\p{L}\p{N}_-]+/gu, '')
+        .slice(0, 24)
+    );
+    if (!cleaned) return;
+    if (tags.includes(cleaned)) return;
+    if (tags.length >= MAX_TAGS) return;
+    tags.push(cleaned);
+    paintChips();
+    paintSuggestions(tagInput.value.trim());
+  }
+
+  function removeTag(t) {
+    tags = tags.filter((x) => x !== t);
+    paintChips();
+    paintSuggestions(tagInput.value.trim());
+  }
+
+  function paintSuggestions(q) {
+    const qn = norm(q).replace(/^#/, '');
+    const list = (popular || [])
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .filter((x) => !tags.includes(norm(x)))
+      .filter((x) => (qn ? norm(x).includes(qn) : true))
+      .slice(0, 18);
+
+    const extra = qn && !tags.includes(qn) ? [qn] : [];
+    const merged = [...new Set([...extra, ...list])].slice(0, 18);
+
+    sugEl.innerHTML = merged.length
+      ? merged
+          .map((t) => `
+            <button type="button" class="tagpick" data-role="pick-tag" data-tag="${escAttr(norm(t))}">
+              #${escapeHTML(norm(t))}
+            </button>
+          `)
+          .join('')
+      : `<div class="tagempty">אין הצעות כרגע.</div>`;
+  }
+
+  function positionDD() {
+    const r = openDdBtn.getBoundingClientRect();
+    const width = Math.max(260, Math.min(r.width, 420));
+    const gap = 10;
+    let left = r.left;
+    let top = r.bottom + gap;
+
+    left = Math.max(12, Math.min(left, window.innerWidth - width - 12));
+
+    const estHeight = 320;
+    if (top + estHeight > window.innerHeight - 12) {
+      top = Math.max(12, r.top - gap - estHeight);
+    }
+
+    dd.style.width = `${width}px`;
+    dd.style.left = `${left}px`;
+    dd.style.top = `${top}px`;
+  }
+
+  function openDD() {
+    positionDD();
+    dd.setAttribute('aria-hidden', 'false');
+    dd.classList.add('is-open');
+    setTimeout(() => tagInput.focus(), 0);
+  }
+
+  function closeDD() {
+    dd.setAttribute('aria-hidden', 'true');
+    dd.classList.remove('is-open');
+  }
+
+  const onReflow = () => {
+    if (dd.classList.contains('is-open')) positionDD();
+  };
+  window.addEventListener('resize', onReflow);
+  window.addEventListener('scroll', onReflow, true);
+
+  const close = () => {
+    try {
+      window.removeEventListener('resize', onReflow);
+      window.removeEventListener('scroll', onReflow, true);
+    } catch {}
+    modal.remove();
+  };
+
+  openDdBtn.addEventListener('click', openDD);
+  closeDdBtn.addEventListener('click', closeDD);
+
+  chipEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.tagchip');
+    if (!btn) return;
+    const t = btn.getAttribute('data-tag');
+    if (t) removeTag(t);
+  });
+
+  sugEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-role="pick-tag"]');
+    if (!btn) return;
+    const t = btn.getAttribute('data-tag');
+    if (t) addTag(t);
+  });
+
+  tagInput.addEventListener('input', () => paintSuggestions(tagInput.value));
+  tagInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addTag(tagInput.value);
+      tagInput.value = '';
+      paintSuggestions('');
+    }
+    if (e.key === 'Escape') closeDD();
+    if (e.key === 'Backspace' && !tagInput.value && tags.length) {
+      tags.pop();
+      paintChips();
+      paintSuggestions('');
+    }
+  });
+
+  descEl.addEventListener('input', () => {
+    descCount.textContent = `${descEl.value.length}/220`;
+  });
+
+  const inviteInput = modal.querySelector('[data-role="invite-search"]');
+  inviteInput.addEventListener('input', async (ev) => {
+    const term = ev.target.value.trim();
+    if (!term) {
+      inviteCandidates = [];
+      renderInviteUI(modal);
+      return;
+    }
+    try {
+      const results = await searchUsersByNamePrefix(term, 10);
+      inviteCandidates = Array.isArray(results) ? results : [];
+    } catch (e) {
+      console.warn('[invite-search] failed', e);
+      inviteCandidates = [];
+    }
+    renderInviteUI(modal);
+  });
+
+  modal.addEventListener('click', (ev) => {
+    const t = ev.target;
+
+    if (t.matches('[data-role="close-create"],.cat-create-backdrop')) {
+      close();
+      return;
+    }
+
+    if (t.matches('[data-role="field-isPrivate"],[data-role="field-membersPrivate"]')) {
+      t.classList.toggle('is-on');
+      return;
+    }
+
+    const inviteBtn = t.closest('[data-role="invite-item"]');
+    if (inviteBtn) {
+      const uid = inviteBtn.getAttribute('data-uid');
+      if (!uid) return;
+      const userObj = inviteCandidates.find((u) => (u.uid || u.id || u.userId) === uid);
+      if (!userObj) return;
+      if (!inviteSelected.some((u) => (u.uid || u.id || u.userId) === uid)) {
+        inviteSelected.push(userObj);
+        renderInviteUI(modal);
+      }
+      return;
+    }
+
+    if (!t.closest('[data-role="tagselect"]') && dd.classList.contains('is-open')) {
+      closeDD();
+    }
+  });
+
+  modal
+    .querySelector('[data-role="create-form"]')
+    .addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      errBox.style.display = 'none';
+      errBox.textContent = '';
+
+      const nameRaw = modal.querySelector('[data-role="field-name"]').value.trim();
+      const name = clampName(nameRaw);
+      const city = modal.querySelector('[data-role="field-city"]').value.trim();
+      const description = modal.querySelector('[data-role="field-desc"]').value.trim();
+      const maxRaw = modal.querySelector('[data-role="field-max"]').value.trim();
+      const isPrivate = isPrivateToggle.classList.contains('is-on');
+      const membersPrivate = modal.querySelector('[data-role="field-membersPrivate"]').classList.contains('is-on');
+
+      if (!name) {
+        errBox.style.display = '';
+        errBox.textContent = 'חובה לתת שם למעגל.';
+        return;
+      }
+      if (!city) {
+        errBox.style.display = '';
+        errBox.textContent = 'חובה למלא עיר.';
+        return;
+      }
+      if (!isPrivate && !description) {
+        errBox.style.display = '';
+        errBox.textContent = 'במעגל ציבורי חובה למלא תיאור קצר.';
+        return;
+      }
+
+      let maxMembers = null;
+      if (maxRaw) {
+        const n = Number(maxRaw);
+        if (!Number.isFinite(n) || n <= 0) {
+          errBox.style.display = '';
+          errBox.textContent = 'מקסימום משתתפים חייב להיות מספר חיובי.';
+          return;
+        }
+        maxMembers = Math.round(n);
+      }
+
+      try {
+        const { category } = await createOrGetCategory({
+          name,
+          city,
+          description: description || null,
+          isPrivate,
+          membersPrivate,
+          maxMembers,
+          tags,
+        });
+
+        const userIds = inviteSelected
+          .map((u) => u.uid || u.id || u.userId)
+          .filter(Boolean);
+
+        if (category?.id && userIds.length) {
+          try {
+            await addUsersToPrivateCategory(category.id, userIds);
+          } catch (e) {
+            console.warn('[addUsersToPrivateCategory] failed', e);
+          }
+        }
+
+        close();
+      } catch (e) {
+        console.warn('[create] failed', e);
+        errBox.style.display = '';
+        errBox.textContent =
+          e.code === 'CITY_REQUIRED'
+            ? 'חובה למלא עיר.'
+            : e.code === 'DESC_REQUIRED_PUBLIC'
+            ? 'במעגל ציבורי חובה תיאור.'
+            : e.code === 'CATEGORY_LIMIT'
+            ? 'הגעת למגבלת יצירת מעגלים.'
+            : 'לא ניתן ליצור כרגע. נסה שוב.';
+      }
+    });
+
+  document.body.appendChild(modal);
+  paintChips();
+  renderInviteUI(modal);
+}
+
+function renderInviteUI(modal) {
+  const selectedEl = modal.querySelector('[data-role="invite-selected"]');
+  const resultsEl = modal.querySelector('[data-role="invite-results"]');
+
+  selectedEl.innerHTML = inviteSelected
+    .map((u) => {
+      const uid = u.uid || u.id || u.userId;
+      const name = u.displayName || u.email || uid || '';
+      return `<button type="button" class="cat-invite-chip" data-uid="${escAttr(uid)}">${escapeHTML(name)} ✕</button>`;
+    })
+    .join('');
+
+  selectedEl.onclick = (e) => {
+    const b = e.target.closest('.cat-invite-chip');
+    if (!b) return;
+    const uid = b.getAttribute('data-uid');
+    inviteSelected = inviteSelected.filter((x) => (x.uid || x.id || x.userId) !== uid);
+    renderInviteUI(modal);
+  };
+
+  if (!inviteCandidates.length) {
+    resultsEl.innerHTML = '';
+    return;
+  }
+
+  resultsEl.innerHTML = inviteCandidates
+    .map((u) => {
+      const uid = u.uid || u.id || u.userId;
+      const name = u.displayName || u.email || uid || '';
+      const already = inviteSelected.some((sel) => (sel.uid || sel.id || sel.userId) === uid);
+      return `
+        <button type="button" class="cat-invite-result" data-role="invite-item" data-uid="${escAttr(uid)}"
+          ${already ? 'disabled' : ''}>
+          ${escapeHTML(name)}
+        </button>
+      `;
+    })
+    .join('');
+}
+
+/* ─────────────────────────────
+   Events (scoped to hostEl — no global leaks)
+   ───────────────────────────── */
+
+function debounce(fn, delay = 220) {
+  let t = null;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), delay);
+  };
+}
+
+function attachEvents() {
+  if (!hostEl) return;
+
+  // Remove old handlers if base was re-rendered
+  detachEvents();
+
+  const searchInput = hostEl.querySelector('[data-role="search-input"]');
+  const searchClear = hostEl.querySelector('[data-role="search-clear"]');
+
+  const runSearch = debounce(async (term) => {
+    const q = String(term || '').trim();
+    if (!q) {
+      searchResults = [];
+      renderSearchResults();
+      return;
+    }
+    try {
+      searchResults = await searchCategories(q, 20);
+    } catch (e) {
+      console.warn('[search] failed', e);
+      searchResults = [];
+    }
+    renderSearchResults();
+  }, 220);
+
+  _onSearchInput = (ev) => runSearch(ev.target.value);
+  _onSearchClear = () => {
+    if (searchInput) searchInput.value = '';
+    searchResults = [];
+    renderSearchResults();
+  };
+
+  searchInput?.addEventListener('input', _onSearchInput);
+  searchClear?.addEventListener('click', _onSearchClear);
+
+  _onHostClick = async (ev) => {
+    const t = ev.target;
+    const inCats = t.closest('.p-categories');
+    if (!inCats) return;
+
+    if (t.closest('[data-role="open-create"]')) {
+      openCreateModal();
+      return;
+    }
+
+    if (t.closest('[data-role="open-tag-filter"]')) {
+      openTagFilterModal();
+      return;
+    }
+
+    const joinBtn = t.closest('[data-role="join-category"]');
+    if (joinBtn) {
+      ev.stopPropagation();
+      const id = joinBtn.getAttribute('data-id');
+      if (!id) return;
+      try {
+        await joinCategory(id);
+        await openCategoryById(id);
+      } catch (e) {
+        console.warn('[join] failed', e);
+        alert(e.code === 'FULL' ? 'המעגל מלא.' : 'לא ניתן להצטרף כרגע.');
+      }
+      return;
+    }
+
+    const openBtn = t.closest('[data-role="open-category"]');
+    if (openBtn) {
+      const id = openBtn.getAttribute('data-id');
+      if (id) await openCategoryById(id);
+    }
+  };
+
+  hostEl.addEventListener('click', _onHostClick);
+}
+
+function detachEvents() {
+  if (!hostEl) return;
+
+  const searchInput = hostEl.querySelector('[data-role="search-input"]');
+  const searchClear = hostEl.querySelector('[data-role="search-clear"]');
+
+  if (_onSearchInput && searchInput) searchInput.removeEventListener('input', _onSearchInput);
+  if (_onSearchClear && searchClear) searchClear.removeEventListener('click', _onSearchClear);
+  if (_onHostClick) hostEl.removeEventListener('click', _onHostClick);
+
+  _onSearchInput = null;
+  _onSearchClear = null;
+  _onHostClick = null;
+}
+
+/* ─────────────────────────────
+   Public lifecycle
+   ───────────────────────────── */
+
+export async function mount(root) {
+  hostEl = ensureHost(root);
+  document.body.classList.add(BODY_CAT_CLASS);
+
+  renderBase();
+  attachEvents();
+
+  if (unsubCats) unsubCats();
+  unsubCats = subscribeCategories((list) => {
+    myCategories = list || [];
+    renderMyCategoriesWithFilter();
+    renderSearchResults();
+  });
+}
+
+export function unmount() {
+  detachEvents();
+
+  if (unsubCats) {
+    unsubCats();
+    unsubCats = null;
+  }
+
+  closeDetailsModal();
+  closeChatModal();
+  closeTagFilterModal();
+
+  myCategories = [];
+  searchResults = [];
+  tagFilter = null;
+
+  if (hostEl) {
+    hostEl.innerHTML = '';
+    hostEl = null;
+  }
+
+  document.body.classList.remove(BODY_CAT_CLASS);
+}

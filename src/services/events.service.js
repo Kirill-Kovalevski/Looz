@@ -33,7 +33,7 @@ export function subscribeUserEvents(uid, cb) {
   });
 }
 
-/** one-time fetch (not really needed if you subscribe) */
+/** one-time fetch (optional) */
 export async function fetchUserEvents(uid) {
   const colRef = eventsCollection(uid);
   const snap = await getDocs(colRef);
@@ -47,16 +47,34 @@ export async function fetchUserEvents(uid) {
 /** add event for user */
 export async function addUserEvent(uid, evt) {
   const colRef = eventsCollection(uid);
+
+  // Preserve your current stored fields
   const payload = {
-    title: evt.title || 'ללא כותרת',
-    date: evt.date || '',
-    time: evt.time || '',
-    done: !!evt.done,
-    removed: !!evt.removed,
+    title: evt?.title || 'ללא כותרת',
+    date: evt?.date || '',
+    time: evt?.time || '',
+    done: !!evt?.done,
+    removed: !!evt?.removed,
     createdAt: serverTimestamp(),
-    completedAt: evt.completedAt || null,
-    removedAt: evt.removedAt || null,
+    completedAt: evt?.completedAt || null,
+    removedAt: evt?.removedAt || null,
   };
+
+  // ✅ Preserve description (your app uses `desc`, older schema used `description`)
+  const desc =
+    typeof evt?.desc === 'string'
+      ? evt.desc
+      : typeof evt?.description === 'string'
+      ? evt.description
+      : '';
+  if (desc) payload.desc = desc;
+
+  // ✅ Preserve category link (your create modal + addEvent() pass these)
+  if (evt?.categoryId) payload.categoryId = String(evt.categoryId);
+  if (evt?.categoryName) payload.categoryName = String(evt.categoryName);
+
+  // Optional: if you later add extra safe primitives, you can pass them through here.
+
   const docRef = await addDoc(colRef, payload);
   return docRef.id;
 }
@@ -64,7 +82,17 @@ export async function addUserEvent(uid, evt) {
 /** update event */
 export async function updateUserEvent(uid, id, data) {
   const ref = doc(db, 'users', uid, 'events', id);
-  await updateDoc(ref, data);
+
+  // Small safety: if someone updates `description`, mirror to `desc` to keep one “truth”
+  const patch = { ...(data || {}) };
+  if (
+    typeof patch.description === 'string' &&
+    typeof patch.desc !== 'string'
+  ) {
+    patch.desc = patch.description;
+  }
+
+  await updateDoc(ref, patch);
 }
 
 /** delete event permanently */

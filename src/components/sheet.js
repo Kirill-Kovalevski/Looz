@@ -1,20 +1,86 @@
 // src/components/sheet.js
 // Hybrid adapter: try new modal; if unavailable, fall back to legacy sheet UI.
+// Updated: Circle-mode routing so orb opens circle task modal reliably from circle-week/month too.
 
 import { addEvent, keyOf, hhmm } from '../utils/events.js';
+
+const CIRCLE_CREATE_FLAG = 'looz.circleCreateOnMount';
+const CIRCLE_CREATE_DATE = 'looz.circleCreateDateKey';
+
+// ---------- mode helpers ----------
+function inCircleRoute() {
+  const h = String(location.hash || '').toLowerCase();
+  return h.includes('#/circle-day') || h.includes('#/circle-week') || h.includes('#/circle-month');
+}
+
+function isCircleMode() {
+  // router.js sets data-mode. We also fallback to hash.
+  const mode = document.body?.getAttribute('data-mode');
+  return mode === 'circle' || inCircleRoute();
+}
+
+function isCircleDayViewMounted() {
+  // your circle-day.js renders this wrapper
+  return !!document.querySelector('.circle-day-view');
+}
+
+function queueCircleCreate(dateKey) {
+  try {
+    if (dateKey) localStorage.setItem('selectedDate', dateKey);
+  } catch {}
+  try {
+    sessionStorage.setItem(CIRCLE_CREATE_FLAG, '1');
+    if (dateKey) sessionStorage.setItem(CIRCLE_CREATE_DATE, dateKey);
+  } catch {}
+}
+
+function dispatchCircleOpen(dateKey) {
+  document.dispatchEvent(
+    new CustomEvent('circle-open-task', { detail: { dateKey } })
+  );
+}
+
+function circleOpenFromAnyCircleView(wantedDate) {
+  // Resolve dateKey
+  let dk = wantedDate || null;
+  if (!dk) {
+    try {
+      dk = localStorage.getItem('selectedDate') || keyOf(new Date());
+    } catch {
+      dk = keyOf(new Date());
+    }
+  }
+  if (dk && dk.length > 10) dk = dk.slice(0, 10);
+
+  // If circle-day is already mounted, open immediately.
+  if (isCircleDayViewMounted()) {
+    dispatchCircleOpen(dk);
+    return true;
+  }
+
+  // Otherwise, navigate to circle-day and open on mount.
+  queueCircleCreate(dk);
+  if (!String(location.hash || '').toLowerCase().includes('#/circle-day')) {
+    location.hash = '#/circle-day';
+  } else {
+    // If we are already on the route but view not mounted yet, still keep flag.
+    // circle-day mount should read the flag and open.
+  }
+  return true;
+}
 
 // ---- Try the new modal lazily (so missing file/exports won't crash at load) ----
 async function tryOpenNewModal(date) {
   try {
     const mod = await import('./create.js' /* @vite-ignore */);
+
+    // your create.js exports openCreateModal(dateKey)
     const openCreateModal = mod.openCreateModal || mod.default;
     if (typeof openCreateModal === 'function') {
       openCreateModal(date);
       return true;
     }
-  } catch (err) {
-    // console.warn('New modal not available, using legacy sheet.', err);
-  }
+  } catch (_err) {}
   return false;
 }
 
@@ -31,8 +97,16 @@ async function tryCloseNewModal() {
 
 // ---- Public API (keeps legacy signature) ----
 export async function openCreateSheet(opts = {}) {
-  // 1) Prefer the new modal if present
   const wantedDate = typeof opts === 'string' ? opts : opts?.date;
+
+  // 0) If we are in circle mode, we NEVER open the personal modal/sheet.
+  //    We route to circle-day + open the circle create modal.
+  if (isCircleMode()) {
+    circleOpenFromAnyCircleView(wantedDate);
+    return;
+  }
+
+  // 1) Prefer the new personal modal if present
   if (await tryOpenNewModal(wantedDate)) return;
 
   // 2) Legacy fallback (your original implementation)
@@ -40,7 +114,7 @@ export async function openCreateSheet(opts = {}) {
   if (!wrap) {
     wrap = document.createElement('div');
     wrap.className = 'c-sheet u-hidden';
-    wrap.setAttribute('data-legacy', '1'); // mark legacy so we can clean it later if needed
+    wrap.setAttribute('data-legacy', '1');
     wrap.innerHTML = `
       <div class="c-sheet__backdrop" data-sheet="close"></div>
 
@@ -84,7 +158,7 @@ export async function openCreateSheet(opts = {}) {
     // save handler -> addEvent(...) then close/reset
     const form = wrap.querySelector('#newEventForm');
 
-    // set defaults (use provided date if any)
+    // defaults (use provided date if any)
     const base = wantedDate ? new Date(wantedDate) : new Date();
     form.querySelector('#eventDate').value = keyOf(base);
     form.querySelector('#eventTime').value = hhmm(new Date());
@@ -107,6 +181,12 @@ export async function openCreateSheet(opts = {}) {
 
       closeCreateSheet();
     });
+  } else {
+    // update defaults on every open (so "wantedDate" works even after first build)
+    const form = wrap.querySelector('#newEventForm');
+    const base = wantedDate ? new Date(wantedDate) : new Date();
+    form?.querySelector?.('#eventDate') && (form.querySelector('#eventDate').value = keyOf(base));
+    form?.querySelector?.('#eventTime') && (form.querySelector('#eventTime').value = hhmm(new Date()));
   }
 
   requestAnimationFrame(() => {
@@ -116,6 +196,10 @@ export async function openCreateSheet(opts = {}) {
 }
 
 export async function closeCreateSheet() {
+  // 0) If we are in circle mode, do not attempt to close personal modals.
+  //    Circle create modal is controlled by circle-day.js itself (backdrop/X), so we leave it.
+  if (isCircleMode()) return;
+
   // 1) Try to close the new modal if it’s the one open
   if (await tryCloseNewModal()) return;
 
